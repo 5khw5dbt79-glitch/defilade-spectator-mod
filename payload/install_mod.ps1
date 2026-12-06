@@ -10,22 +10,31 @@ param(
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
 
+function Test-DefiladeDir([string]$Dir) {
+    if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+    try {
+        if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+        return (Test-Path -LiteralPath (Join-Path $Dir 'Defilade.exe') -PathType Leaf)
+    } catch {
+        return $false
+    }
+}
+
 function Find-DefiladeGameDirs {
     $found = New-Object System.Collections.Generic.List[string]
     $seen = @{}
 
     $addCand = {
         param([string]$p)
-        if ([string]::IsNullOrWhiteSpace($p)) { return }
-        $exe = Join-Path $p 'Defilade.exe'
-        if (Test-Path -LiteralPath $exe -PathType Leaf) {
+        if (-not (Test-DefiladeDir $p)) { return }
+        try {
             $res = (Resolve-Path -LiteralPath $p).Path
             $key = $res.ToLowerInvariant()
             if (-not $seen.ContainsKey($key)) {
                 $seen[$key] = $true
                 $found.Add($res)
             }
-        }
+        } catch {}
     }
 
     # 1. 若脚本所在目录或上两级就是游戏目录
@@ -35,7 +44,7 @@ function Find-DefiladeGameDirs {
         $gp = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
         if ($gp) { & $addCand $gp }
     }
-    & $addCand (Get-Location).Path
+    try { & $addCand (Get-Location).Path } catch {}
 
     # 2. 自动扫描 Steam 安装路径与所有库目录 (libraryfolders.vdf)
     $steamRoots = New-Object System.Collections.Generic.List[string]
@@ -53,24 +62,34 @@ function Find-DefiladeGameDirs {
     foreach ($sr in $steamRoots) {
         & $addCand (Join-Path $sr 'steamapps\common\Defilade Demo')
         $vdf = Join-Path $sr 'steamapps\libraryfolders.vdf'
-        if (Test-Path -LiteralPath $vdf -PathType Leaf) {
-            try {
+        try {
+            if (Test-Path -LiteralPath $vdf -PathType Leaf) {
                 $raw = Get-Content -LiteralPath $vdf -Raw -Encoding UTF8
                 foreach ($m in [regex]::Matches($raw, '"path"\s+"([^"]+)"')) {
                     $lp = $m.Groups[1].Value.Replace('\\', '\')
                     & $addCand (Join-Path $lp 'steamapps\common\Defilade Demo')
                 }
-            } catch {}
-        }
+            }
+        } catch {}
     }
 
-    # 3. 常见盘符兜底
-    foreach ($drv in @('C', 'D', 'E', 'F', 'G')) {
-        & $addCand "${drv}:\SteamLibrary\steamapps\common\Defilade Demo"
-        & $addCand "${drv}:\Program Files (x86)\Steam\steamapps\common\Defilade Demo"
-        & $addCand "${drv}:\Steam\steamapps\common\Defilade Demo"
-        & $addCand "${drv}:\steam\steamapps\common\Defilade Demo"
-    }
+    # 3. 常见盘符兜底（仅遍历本机实际存在且就绪的盘符，避免不存在盘符触发 DriveNotFoundException）
+    try {
+        foreach ($drive in [System.IO.DriveInfo]::GetDrives()) {
+            try {
+                if ($drive.DriveType -notin @('Fixed', 'Removable') -or -not $drive.IsReady) { continue }
+                $root = $drive.RootDirectory.FullName
+                foreach ($sub in @(
+                    'SteamLibrary\steamapps\common\Defilade Demo',
+                    'Program Files (x86)\Steam\steamapps\common\Defilade Demo',
+                    'Steam\steamapps\common\Defilade Demo',
+                    'steam\steamapps\common\Defilade Demo'
+                )) {
+                    & $addCand (Join-Path $root $sub)
+                }
+            } catch {}
+        }
+    } catch {}
 
     return ,$found
 }
@@ -83,7 +102,7 @@ function Select-GameDirInteractive([System.Collections.Generic.List[string]]$Det
         $ans = Read-Host '直接按 回车 确认使用该目录，或粘贴你的 Defilade Demo 目录路径'
         if ([string]::IsNullOrWhiteSpace($ans)) { return $cand }
         $ans = $ans.Trim().Trim('"')
-        if (Test-Path -LiteralPath (Join-Path $ans 'Defilade.exe') -PathType Leaf) {
+        if (Test-DefiladeDir $ans) {
             return (Resolve-Path -LiteralPath $ans).Path
         }
         throw ("指定目录内未找到 Defilade.exe：" + $ans)
@@ -101,7 +120,7 @@ function Select-GameDirInteractive([System.Collections.Generic.List[string]]$Det
         $dlg.ShowNewFolderButton = $false
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             $picked = $dlg.SelectedPath
-            if (Test-Path -LiteralPath (Join-Path $picked 'Defilade.exe') -PathType Leaf) {
+            if (Test-DefiladeDir $picked) {
                 return (Resolve-Path -LiteralPath $picked).Path
             }
             throw ("所选目录内未找到 Defilade.exe：" + $picked)
@@ -110,7 +129,7 @@ function Select-GameDirInteractive([System.Collections.Generic.List[string]]$Det
 
     $manual = Read-Host '请输入 Defilade Demo 目录完整路径'
     $manual = if ($manual) { $manual.Trim().Trim('"') } else { '' }
-    if ($manual -and (Test-Path -LiteralPath (Join-Path $manual 'Defilade.exe') -PathType Leaf)) {
+    if (Test-DefiladeDir $manual) {
         return (Resolve-Path -LiteralPath $manual).Path
     }
     throw '未找到有效的 Defilade Demo 目录。'
@@ -127,7 +146,7 @@ try {
         throw ('缺少补丁文件目录：' + $modSrc)
     }
 
-    if ([string]::IsNullOrWhiteSpace($GameDir) -or -not (Test-Path -LiteralPath (Join-Path $GameDir 'Defilade.exe') -PathType Leaf)) {
+    if (-not (Test-DefiladeDir $GameDir)) {
         $detected = Find-DefiladeGameDirs
         $GameDir = Select-GameDirInteractive $detected
     } else {

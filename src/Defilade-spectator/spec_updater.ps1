@@ -40,6 +40,27 @@ function Get-FileSha256([string]$Path) {
     }
 }
 
+function Test-DefiladeDir([string]$Dir) {
+    if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+    try {
+        if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+        return (Test-Path -LiteralPath (Join-Path $Dir 'Defilade.exe') -PathType Leaf)
+    } catch {
+        return $false
+    }
+}
+
+function Get-SafeTempBase([string]$FallbackDir) {
+    foreach ($cand in @($env:TEMP, $env:TMP, [IO.Path]::GetTempPath())) {
+        if (-not [string]::IsNullOrWhiteSpace($cand)) {
+            try {
+                if (Test-Path -LiteralPath $cand -PathType Container) { return $cand }
+            } catch {}
+        }
+    }
+    return $FallbackDir
+}
+
 function Find-GameDirFallback {
     $cands = New-Object System.Collections.Generic.List[string]
     if ($PSScriptRoot) {
@@ -48,7 +69,7 @@ function Find-GameDirFallback {
         $p2 = Split-Path -Parent $p1
         if ($p2) { $cands.Add($p2) }
     }
-    $cands.Add((Get-Location).Path)
+    try { $cands.Add((Get-Location).Path) } catch {}
 
     # 扫描 Steam 注册表与 libraryfolders.vdf
     $steamRoots = New-Object System.Collections.Generic.List[string]
@@ -66,20 +87,20 @@ function Find-GameDirFallback {
     foreach ($sr in $steamRoots) {
         $cands.Add((Join-Path $sr 'steamapps\common\Defilade Demo'))
         $vdf = Join-Path $sr 'steamapps\libraryfolders.vdf'
-        if (Test-Path -LiteralPath $vdf -PathType Leaf) {
-            try {
+        try {
+            if (Test-Path -LiteralPath $vdf -PathType Leaf) {
                 $raw = Get-Content -LiteralPath $vdf -Raw -Encoding UTF8
                 foreach ($m in [regex]::Matches($raw, '"path"\s+"([^"]+)"')) {
                     $lp = $m.Groups[1].Value.Replace('\\', '\')
                     $cands.Add((Join-Path $lp 'steamapps\common\Defilade Demo'))
                 }
-            } catch {}
-        }
+            }
+        } catch {}
     }
 
     foreach ($c in $cands) {
-        if ($c -and (Test-Path -LiteralPath (Join-Path $c 'Defilade.exe') -PathType Leaf)) {
-            return (Resolve-Path -LiteralPath $c).Path
+        if (Test-DefiladeDir $c) {
+            try { return (Resolve-Path -LiteralPath $c).Path } catch {}
         }
     }
     return $null
@@ -240,7 +261,7 @@ function Download-WithMirrors([object]$Cfg, [string]$AssetName, [string]$OutFile
 }
 
 try {
-    if ([string]::IsNullOrWhiteSpace($GameDir) -or -not (Test-Path -LiteralPath (Join-Path $GameDir 'Defilade.exe') -PathType Leaf)) {
+    if (-not (Test-DefiladeDir $GameDir)) {
         $GameDir = Find-GameDirFallback
     }
     if ([string]::IsNullOrWhiteSpace($GameDir)) {
@@ -270,7 +291,8 @@ try {
     $manifestName = if ($cfg -and $cfg.manifest_name) { [string]$cfg.manifest_name } else { 'spec_manifest.json' }
     $pkgKey = if ($cfg -and $cfg.package_key) { [string]$cfg.package_key } else { 'spectator_bundle' }
 
-    $tmpDir = Join-Path $env:TEMP ('defilade-spec-upd-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $tempBase = Get-SafeTempBase $GameDir
+    $tmpDir = Join-Path $tempBase ('defilade-spec-upd-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
     try {
         Write-Host '正在检查观战指挥 Mod 最新版本……' -ForegroundColor Cyan
