@@ -1,0 +1,18 @@
+{
+  "mod_name": "Defilade 观战指挥整合包",
+  "version": "v1.0.0",
+  "game_version": "v0.1.212",
+  "repo": "5khw5dbt79-glitch/defilade-spectator-mod",
+  "release_tag": "latest",
+  "cdn_branch": "main",
+  "cdn_path": "dist",
+  "package_key": "spectator_bundle",
+  "zip_prefix": "Defilade-Spectator-ModPack",
+  "source_game_dir": "D:\\steam\\steamapps\\common\\Defilade Demo",
+  "changelog": [
+    "整合简体中文汉化 + 联机解锁 + 倍速条 + 观战增强与实时指挥系统",
+    "观战增强：实时指挥条（蓝/红方切换、合兵攻点、集结、攻A/B/C点、援选中、交还AI）",
+    "载具详情卡重做：按席位索引识别驾驶员/炮手/机枪手，汇总车组与载具击杀击毁战绩",
+    "修复全面板点击跳转、左栏滚轮/限高及全局加载"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "mod_name": "Defilade 观战指挥整合包",
+  "version": "v1.0.0",
+  "build_stamp": "2026-12-06 08:45",
+  "released_at": "2026-12-06T08:45:00+08:00",
+  "game_version": "v0.1.212",
+  "packages": [
+    "spectator_bundle"
+  ]
+}

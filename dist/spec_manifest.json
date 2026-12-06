@@ -1,0 +1,20 @@
+{
+    "mod_name":  "Defilade 观战指挥整合包",
+    "version":  "v1.0.0",
+    "build_stamp":  "2026-12-06 08:59",
+    "released_at":  "2026-12-06T08:59:38+08:00",
+    "game_version":  "v0.1.212",
+    "changelog":  [
+                      "整合简体中文汉化 + 联机解锁 + 倍速条 + 观战增强与实时指挥系统",
+                      "观战增强：实时指挥条（蓝/红方切换、合兵攻点、集结、攻A/B/C点、援选中、交还AI）",
+                      "载具详情卡重做：按席位索引识别驾驶员/炮手/机枪手，汇总车组与载具击杀击毁战绩",
+                      "修复全面板点击跳转、左栏滚轮/限高及全局加载"
+                  ],
+    "packages":  {
+                     "spectator_bundle":  {
+                                              "filename":  "Defilade-Spectator-ModPack-v1.0.0.zip",
+                                              "size":  3399641,
+                                              "sha256":  "5AC303E68BCD04BBA3BCAD2DB5AA295316551CE397034DA2F39898EF55B116A6"
+                                          }
+                 }
+}
