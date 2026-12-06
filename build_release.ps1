@@ -96,6 +96,7 @@ $specCfgObj = [ordered]@{
     _comment = '填入你的 GitHub 仓库（如 owner/repo）后重新打包即可启用在线更新；支持 GitHub Releases 直连、jsDelivr CDN 与国内加速镜像。'
 }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$utf8Bom   = New-Object System.Text.UTF8Encoding($true)
 [IO.File]::WriteAllText(
     (Join-Path $modDest 'Defilade-spectator\spec_update_config.json'),
     ($specCfgObj | ConvertTo-Json -Depth 5),
@@ -122,7 +123,7 @@ $crlf = "`r`n"
 $installCmd = @(
     '@echo off',
     'chcp 65001 >nul',
-    'title Defilade 观战指挥整合包 - 一键安装',
+    'title Defilade Spectator ModPack - Install',
     'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\install_mod.ps1" -Action Install',
     'pause'
 ) -join $crlf
@@ -131,7 +132,7 @@ $installCmd = @(
 $uninstallTopCmd = @(
     '@echo off',
     'chcp 65001 >nul',
-    'title Defilade 观战指挥整合包 - 卸载恢复原版',
+    'title Defilade Spectator ModPack - Uninstall',
     'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\install_mod.ps1" -Action Uninstall',
     'pause'
 ) -join $crlf
@@ -140,7 +141,7 @@ $uninstallTopCmd = @(
 $uninstallInGameCmd = @(
     '@echo off',
     'chcp 65001 >nul',
-    'title Defilade 观战指挥整合包 - 卸载恢复原版',
+    'title Defilade Spectator ModPack - Uninstall',
     'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Defilade-spectator\install_mod.ps1" -Action Uninstall -GameDir "%~dp0."',
     'pause'
 ) -join $crlf
@@ -149,7 +150,7 @@ $uninstallInGameCmd = @(
 $updateTopCmd = @(
     '@echo off',
     'chcp 65001 >nul',
-    'title Defilade 观战指挥整合包 - 在线检查更新',
+    'title Defilade Spectator ModPack - Update',
     'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\mod_files\Defilade-spectator\spec_updater.ps1"',
     'pause'
 ) -join $crlf
@@ -182,7 +183,7 @@ $readmeTxt = @(
     "  检查Mod更新.cmd",
     ""
 ) -join $crlf
-[IO.File]::WriteAllText((Join-Path $staging 'README使用与发布说明.txt'), $readmeTxt, $utf8NoBom)
+[IO.File]::WriteAllText((Join-Path $staging 'README使用与发布说明.txt'), $readmeTxt, $utf8Bom)
 
 Write-Host ('[5/5] 打包压缩并生成 spec_manifest.json -> ' + $distDir) -ForegroundColor Cyan
 $zipPath = Join-Path $distDir $zipName
@@ -192,7 +193,7 @@ if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force 
     $zipPath,
     [System.IO.Compression.CompressionLevel]::Optimal,
     $false,
-    $utf8NoBom
+    [Text.Encoding]::UTF8
 )
 
 $sha = [Security.Cryptography.SHA256]::Create()

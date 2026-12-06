@@ -1,8 +1,8 @@
 {
     "mod_name":  "Defilade 观战指挥整合包",
     "version":  "v1.0.0",
-    "build_stamp":  "2026-12-06 08:59",
-    "released_at":  "2026-12-06T08:59:38+08:00",
+    "build_stamp":  "2026-12-06 09:07",
+    "released_at":  "2026-12-06T09:07:52+08:00",
     "game_version":  "v0.1.212",
     "changelog":  [
                       "整合简体中文汉化 + 联机解锁 + 倍速条 + 观战增强与实时指挥系统",
@@ -13,8 +13,8 @@
     "packages":  {
                      "spectator_bundle":  {
                                               "filename":  "Defilade-Spectator-ModPack-v1.0.0.zip",
-                                              "size":  3399641,
-                                              "sha256":  "5AC303E68BCD04BBA3BCAD2DB5AA295316551CE397034DA2F39898EF55B116A6"
+                                              "size":  3399503,
+                                              "sha256":  "5864A5395A4F373ABC3B5C55E58633049A9379A24F6B2C1470EC9F115E189D72"
                                           }
                  }
 }
