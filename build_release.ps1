@@ -43,7 +43,7 @@ Copy-Item -LiteralPath $srcInstaller -Destination (Join-Path $staging 'payload\i
 
 Write-Host '[2/5] 同步全部 Mod 模块与引导文件……' -ForegroundColor Cyan
 $copyDirs = @('Defilade-spectator', 'Defilade-zh-CN', 'Defilade-lan', 'Defilade-speed', 'Defilade-updater', '.godot', 'addons')
-$excludeNames = @('probe.on', '.installed_files.json', 'desktop.ini', 'Thumbs.db')
+$excludeNames = @('probe.on', 'dump.on', '.installed_files.json', 'desktop.ini', 'Thumbs.db')
 
 foreach ($d in $copyDirs) {
     $fromDir = Join-Path $srcDir $d
@@ -166,7 +166,9 @@ $readmeTxt = @(
     "2. 双击运行「一键安装mod.cmd」，脚本会自动识别 Steam 游戏目录并完成安装。",
     "3. 正常从 Steam 启动 Defilade Demo 即可体验：",
     "   - 简体中文汉化 + 联机解锁 + 倍速悬浮条",
-    "   - 观战全视角 HUD、军衔/车组战绩卡、阵营描边、动态无线电对话",
+    "   - AI 连-排-班三级指挥链（5 套连长战术风格、落后抢点、背水一战、直升机经济调度）",
+    "   - 观战全视角 HUD、3D 攻击射程圈、军衔/车组战绩卡、阵营描边、动态无线电对话",
+    "   - 3D 自由视角 (Alt+C，不占用 Steam F12 截屏)、指挥官世系图 (Alt+L)、UI 面板选择器 (U / × 关闭)",
     "   - 顶部实时「指挥条」（蓝/红方切换、合兵攻点、集结、攻A/B/C点、援选中、交还AI）",
     "4. 后续升级：直接运行游戏目录内的「检查Mod更新.cmd」即可在线更新（自动校验 SHA-256）。",
     "5. 恢复原版：运行「卸载mod.cmd」即可恢复为干净 Steam 原版。",

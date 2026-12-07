@@ -613,16 +613,6 @@ func _find_by_script(n: Node, needle: String) -> Node:
 	return null
 
 
-func _find_by_group(n: Node, grp: String) -> Node:
-	if n.is_in_group(grp):
-		return n
-	for c in n.get_children():
-		var r := _find_by_group(c, grp)
-		if r != null:
-			return r
-	return null
-
-
 func _collect_by_script(n: Node, needle: String, out: Array, cap: int) -> void:
 	if out.size() >= cap:
 		return

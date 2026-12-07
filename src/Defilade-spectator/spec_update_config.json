@@ -1,19 +1,19 @@
 {
-  "repo": "5khw5dbt79-glitch/defilade-spectator-mod",
-  "release_tag": "latest",
-  "cdn_branch": "main",
-  "cdn_path": "dist",
-  "manifest_name": "spec_manifest.json",
-  "package_key": "spectator_bundle",
-  "cdn_bases": [
-    "https://cdn.jsdelivr.net/gh/{repo}@{branch}/{path}",
-    "https://fastly.jsdelivr.net/gh/{repo}@{branch}/{path}"
-  ],
-  "mirrors": [
-    "",
-    "https://ghfast.top/",
-    "https://gh-proxy.com/",
-    "https://ghproxy.net/"
-  ],
-  "_comment": "填入你的 GitHub 仓库（如 owner/defilade-spectator-mod）即可启用在线更新；优先尝试 GitHub 直连、jsDelivr CDN 与国内加速镜像。也可设置环境变量 DEFILADE_SPEC_UPDATE_URL 指向任意 HTTP/本地测试目录。"
+    "repo":  "5khw5dbt79-glitch/defilade-spectator-mod",
+    "release_tag":  "latest",
+    "cdn_branch":  "main",
+    "cdn_path":  "dist",
+    "manifest_name":  "spec_manifest.json",
+    "package_key":  "spectator_bundle",
+    "cdn_bases":  [
+                      "https://cdn.jsdelivr.net/gh/{repo}@{branch}/{path}",
+                      "https://fastly.jsdelivr.net/gh/{repo}@{branch}/{path}"
+                  ],
+    "mirrors":  [
+                    "",
+                    "https://ghfast.top/",
+                    "https://gh-proxy.com/",
+                    "https://ghproxy.net/"
+                ],
+    "_comment":  "填入你的 GitHub 仓库（如 owner/repo）后重新打包即可启用在线更新；支持 GitHub Releases 直连、jsDelivr CDN 与国内加速镜像。"
 }

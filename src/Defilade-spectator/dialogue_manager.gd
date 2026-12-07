@@ -83,6 +83,9 @@ var _team_c: Dictionary = {}
 var _ne_cache: Dictionary = {}
 var _mate_cache: Dictionary = {}
 var _team_mem: Dictionary = {}
+var _live_by_team: Dictionary = {0: [], 1: []}
+var _pool_index: Dictionary = {}
+var _pool_emo_sets: Dictionary = {}
 var _top_rank_uid: Dictionary = {}
 var _co_uid: Dictionary = {}
 var _pl_uid_set: Dictionary = {}   # uid -> plat_idx（排长集合）
@@ -90,12 +93,76 @@ var _prev_co_uid: Dictionary = {}
 var _prev_pl_uids: Dictionary = {} # team -> {plat_idx: uid}
 var _living := 0
 var _living_prev := 0
+var _chain_ck := false        # command_chain 是否接管军官频道
+var _chain_ck_at := -999.0
+
+
+func _init() -> void:
+	_build_pool_index()
+
+
+func _build_pool_index() -> void:
+	if not _pool_index.is_empty():
+		return
+	for pool_k in DATA.POOL_META.keys():
+		var meta: Dictionary = DATA.POOL_META[pool_k]
+		var em_s := String(meta.get("emo", ""))
+		if em_s != "":
+			var d_em := {}
+			for tok in em_s.split(","):
+				d_em[tok] = true
+			_pool_emo_sets[String(pool_k)] = d_em
+	for pool_k in DATA.POOLS.keys():
+		var arr: Array = DATA.POOLS[pool_k]
+		var idx_arr: Array = []
+		for row in arr:
+			var r: Array = row
+			if r.size() < 3:
+				continue
+			var es := String(r[2])
+			var eset := {}
+			if es != "":
+				for et in es.split(","):
+					eset[et] = true
+			var fs := String(r[3]) if r.size() >= 4 else ""
+			var fset := {}
+			if fs != "" and fs != "ALL":
+				for ft in fs.split(","):
+					fset[ft] = true
+			idx_arr.append({"row": r, "emo": eset, "fam": fset})
+		_pool_index[String(pool_k)] = idx_arr
+
+
+var _ph_re: RegEx = null
+
+
+## 军官频道是否已被 command_chain.gd 接管
+## 它算的指挥链更准（稳定排号、残局合编、chain_rev），这里不再重复推导
+func _chain_active() -> bool:
+	var ttl := 1.0 if _chain_ck else 0.25
+	if _t - _chain_ck_at < ttl:
+		return _chain_ck
+	_chain_ck_at = _t
+	_chain_ck = false
+	if _game == null or not is_instance_valid(_game):
+		return false
+	var tr := _game.get_tree()
+	if tr == null or tr.root == null:
+		return false
+	_chain_ck = tr.root.has_meta("command_chain")
+	return _chain_ck
 
 
 # ------------------------------------------------------------------ 对外接口
 
 func set_enabled(on: bool) -> void:
 	_enabled = on
+
+
+## 外部频道（如 command_chain）代说后同步单兵冷却，防双重播报
+func mark_spoken(u: Node) -> void:
+	if u != null and is_instance_valid(u):
+		_said[u.get_instance_id()] = _t
 
 
 func reset() -> void:
@@ -122,10 +189,13 @@ func reset() -> void:
 	_living = 0
 	_living_prev = 0
 	_live_cache.clear()
+	_live_by_team = {0: [], 1: []}
 	_live_at = -999.0
 	_air_at = 60.0
-	_drone_ok = false
+	_drone_ok = _drone_on
 	_drone_chk = 0.0
+	_chain_ck = false
+	_chain_ck_at = -999.0
 	_team_c.clear()
 	_ne_cache.clear()
 	_mate_cache.clear()
@@ -171,10 +241,16 @@ func tick(units: Array, vehicles: Array, dt: float, sur: Variant, game: Node) ->
 	var alive_side := {}
 	_living_prev = _living
 	_living = 0
+	_live_cache.clear()
+	_live_by_team = {0: [], 1: []}
+	_team_c.clear()
+	_ne_cache.clear()
+	_mate_cache.clear()
 	if _t >= _drone_chk:
 		_drone_chk = _t + 2.0
 		_refresh_drone(units)
-	_refresh_top_ranks(units, out)
+	if not _chain_active():
+		_refresh_top_ranks(units, out)
 
 	for u in units:
 		if u == null or not is_instance_valid(u):
@@ -184,14 +260,18 @@ func tick(units: Array, vehicles: Array, dt: float, sur: Variant, game: Node) ->
 		if p.is_empty():
 			p = _new_profile(uid)
 			_prof[uid] = p
-		if not _b(u, "dead"):
-			var side := int(_f(u, "team", -1.0))
+		_track(u, p, out)
+		if not bool(p.get("dead", false)):
+			var side := int(p.get("team", -1))
 			alive_side[side] = int(alive_side.get(side, 0)) + 1
 			_living += 1
-		_track(u, p, out)
+			_live_cache.append(u)
+			if side == 0 or side == 1:
+				(_live_by_team[side] as Array).append(u)
+	_live_at = _t
 
 	_resolve_blast(units, vehicles, out)
-	_run_pairs(units, out)
+	_run_pairs(units, vehicles, out)
 	_roll_low(units, vehicles, out)
 	_roll_lead(units, out)
 	_check_end(alive_side, units, out)
@@ -206,13 +286,16 @@ func tick(units: Array, vehicles: Array, dt: float, sur: Variant, game: Node) ->
 func _new_profile(uid: int) -> Dictionary:
 	var per: String = String(DATA.PERSONALITIES[uid % DATA.PERSONALITIES.size()])
 	var fam: String = String(DATA.FAMILIES[(uid / 7) % DATA.FAMILIES.size()])
+	var stagger := float(uid % 8) * 0.25
 	return {
 		"birth": _t, "per": per, "fam": fam, "init": false,
+		"team": -1, "pos": Vector3.ZERO,
 		"alive": true, "downed": false, "dead": false,
 		"hp": 100.0, "ammo": -1.0, "downs": 0.0, "revives": 0.0,
 		"mind": 100.0, "sup": 0.0,
 		"home_n": 0, "lastwords_n": 0, "break_n": 0, "revive_n": 0,
-		"last_at": -99.0, "pool_at": {}, "spot": false,
+		"last_at": -99.0, "pool_at": {}, "tag_at": {}, "spot": false,
+		"spot_at": _t - 2.0 + stagger, "veh_at": _t - 2.0 + stagger,
 		"fatigue": false, "fatigue_at": FATIGUE_AT + float(uid % 95), "said": {}
 	}
 
@@ -248,6 +331,10 @@ func _track(u: Node, p: Dictionary, out: Array) -> void:
 	var ammo := _f(u, "ammo", -1.0)
 	var downs := _rec(u, "downs", 0.0)
 	var revives := _rec(u, "revives", 0.0)
+	if int(p.get("team", -1)) < 0:
+		p["team"] = int(_f(u, "team", -1.0))
+	if u is Node3D:
+		p["pos"] = (u as Node3D).global_position
 	var old_hp: float = float(p.get("hp", hp))
 	var old_down: bool = bool(p.get("downed", downed))
 	var old_dead: bool = bool(p.get("dead", dead))
@@ -523,15 +610,15 @@ func _tank_near(vehicles: Array, arr: Array) -> bool:
 func _loss_near(victim: Node, out: Array) -> void:
 	if not (victim is Node3D):
 		return
+	var vpos := (victim as Node3D).global_position
 	var best: Node = null
-	var bd := 1e9
-	var mates := _mates_of(victim)
-	for m in mates:
+	var bd := LOSS_RANGE * LOSS_RANGE
+	for m in _mates_of(victim):
 		if not (m is Node3D):
 			continue
-		var d := (m as Node3D).global_position.distance_to((victim as Node3D).global_position)
-		if d < LOSS_RANGE and d < bd:
-			bd = d
+		var d2 := (m as Node3D).global_position.distance_squared_to(vpos)
+		if d2 < bd:
+			bd = d2
 			best = m
 	if best != null:
 		var p: Dictionary = _prof.get(best.get_instance_id(), {})
@@ -540,18 +627,17 @@ func _loss_near(victim: Node, out: Array) -> void:
 
 
 func _mates_of(u: Node) -> Array:
+	var p0: Dictionary = _prof.get(u.get_instance_id(), {})
+	var team := int(p0.get("team", -2))
+	if team < 0:
+		team = int(_f(u, "team", -2.0))
+	var side_arr: Array = _live_by_team.get(team, [])
 	var out: Array = []
-	var team := int(_f(u, "team", -2.0))
-	for k in _prof.keys():
-		var p: Dictionary = _prof[k]
-		if not bool(p.get("alive", true)) or bool(p.get("dead", false)):
-			continue
-		var m := instance_from_id(k)
-		if m == null or not is_instance_valid(m) or m == u:
-			continue
-		if int(_f(m, "team", -3.0)) != team:
-			continue
-		out.append(m)
+	for m in side_arr:
+		if m != u and m != null and is_instance_valid(m):
+			var mp: Dictionary = _prof.get((m as Node).get_instance_id(), {})
+			if not bool(mp.get("dead", false)) and not bool(mp.get("downed", false)):
+				out.append(m)
 	return out
 
 
@@ -634,55 +720,67 @@ func _roll_low(units: Array, vehicles: Array, out: Array) -> void:
 				cg[1]["still_t"] = 0.0
 				break
 
+	var spot_cd_ready := {
+		0: _t - float(_spot_team_at.get(0, -999.0)) > 55.0,
+		1: _t - float(_spot_team_at.get(1, -999.0)) > 55.0
+	}
+	var veh_cd_ready := {
+		0: _t - float(_veh_team_at.get(0, -999.0)) > 60.0,
+		1: _t - float(_veh_team_at.get(1, -999.0)) > 60.0
+	}
+	var has_active_veh := not vehicles.is_empty()
+	var chain_on := _chain_active()
 	for u in units:
 		if u == null or not is_instance_valid(u):
 			continue
-		var p: Dictionary = _prof.get(u.get_instance_id(), {})
-		if p.is_empty() or bool(p.get("dead", false)):
+		var uid: int = u.get_instance_id()
+		var p: Dictionary = _prof.get(uid, {})
+		if p.is_empty() or bool(p.get("dead", false)) or bool(p.get("downed", false)):
 			continue
 		var age := _t - float(p.get("birth", _t))
+		var tm := int(p.get("team", -9))
+		var umind := float(p.get("mind", 70.0))
 		# 疲劳：每名士兵错开阈值，避免 180s 一到全队排队抱怨
 		if age > float(p.get("fatigue_at", FATIGUE_AT)) and not bool(p.get("fatigue", false)):
 			p["fatigue"] = true
 			_push(u, p, "FATIGUE", 0.45, out)
-		# 首次接敌 / 再次遇敌：每队 55 秒冷却（不再整场锁死成 1 次）
-		if not bool(p.get("spot", false)) and _t - float(p.get("spot_at", -99.0)) > 1.5:
+		# 首次接敌 / 再次遇敌：每队 55 秒冷却，错峰扫描
+		if bool(spot_cd_ready.get(tm, false)) and not bool(p.get("spot", false)) and _t - float(p.get("spot_at", -99.0)) > 2.0:
 			p["spot_at"] = _t
-			var stm := int(_f(u, "team", -9.0))
-			if _t - float(_spot_team_at.get(stm, -999.0)) > 55.0 and _spotted(u):
+			if _spotted(u):
 				p["spot"] = true
 				if _push(u, p, "SPOTTED", 1.0, out):
-					_spot_team_at[stm] = _t
+					_spot_team_at[tm] = _t
+					spot_cd_ready[tm] = false
 		# 目击敌方装甲载具：每队 60 秒冷却，跳过残骸与地图装饰车
-		if not bool(p.get("veh_spot", false)) and _t - float(p.get("veh_at", -99.0)) > 2.0:
+		if has_active_veh and bool(veh_cd_ready.get(tm, false)) and not bool(p.get("veh_spot", false)) and _t - float(p.get("veh_at", -99.0)) > 2.2:
 			p["veh_at"] = _t
-			var vtm := int(_f(u, "team", -9.0))
-			if _t - float(_veh_team_at.get(vtm, -999.0)) > 60.0 and _enemy_veh_near(u, vehicles, 70.0):
+			if _enemy_veh_near(u, vehicles, 70.0):
 				p["veh_spot"] = true
 				if _push(u, p, "TANK", 1.0, out, true):
-					_veh_team_at[vtm] = _t
+					_veh_team_at[tm] = _t
+					veh_cd_ready[tm] = false
 		# 撤退失序：30 m 内同队 ≥2 人崩溃（5 s 节流）
-		if _mind(u) < 26.0 and _t - float(p.get("ret_at", -99.0)) > 5.0:
+		if umind < 26.0 and _t - float(p.get("ret_at", -99.0)) > 5.0:
 			p["ret_at"] = _t
 			if _broken_mates(u) >= 2:
 				_push(u, p, "RETREAT", 0.35, out)
 		# 指挥通讯：连长 / 排长 / 高阶军官分别走专属频道（2 s 节流）
-		if _t - float(p.get("top_at", -99.0)) > 2.0:
+		# command_chain 挂载时整段让位，避免同一个阵亡播两遍继任
+		if not chain_on and _t - float(p.get("top_at", -99.0)) > 2.0:
 			p["top_at"] = _t
-			var ctm := int(_f(u, "team", -9.0))
-			var uid_c: int = u.get_instance_id()
-			if int(_co_uid.get(ctm, 0)) == uid_c:
-				if _t - float(_co_cmd_at.get(ctm, -999.0)) > 75.0 and _in_fight(u):
+			if int(_co_uid.get(tm, 0)) == uid:
+				if _t - float(_co_cmd_at.get(tm, -999.0)) > 75.0 and _in_fight(u):
 					if _push(u, p, "CMD_COMPANY", 0.75, out):
-						_co_cmd_at[ctm] = _t
-			elif _pl_uid_set.has(uid_c):
-				if _t - float(_pl_cmd_at.get(ctm, -999.0)) > 42.0 and (_in_fight(u) or _f(u, "suppression", 0.0) > 0.35):
+						_co_cmd_at[tm] = _t
+			elif _pl_uid_set.has(uid):
+				if _t - float(_pl_cmd_at.get(tm, -999.0)) > 42.0 and (_in_fight(u) or float(p.get("sup", 0.0)) > 0.35):
 					if _push(u, p, "CMD_PLATOON", 0.7, out):
-						_pl_cmd_at[ctm] = _t
-			elif _t - float(_cmd_team.get(ctm, -999.0)) > 60.0:
-				if int(_top_rank_uid.get(ctm, 0)) == uid_c and _in_fight(u):
+						_pl_cmd_at[tm] = _t
+			elif _t - float(_cmd_team.get(tm, -999.0)) > 60.0:
+				if int(_top_rank_uid.get(tm, 0)) == uid and _in_fight(u):
 					if _push(u, p, "COMMAND", 0.6, out):
-						_cmd_team[ctm] = _t
+						_cmd_team[tm] = _t
 
 
 func _conq_node() -> Node:
@@ -799,12 +897,11 @@ func _state_candidates(units: Array, key: String, min_v: float) -> Array:
 
 func _team_speaker(units: Array, team: int) -> Node:
 	var pool: Array = []
-	for u in units:
+	for u in (_live_by_team.get(team, []) as Array):
 		if not _can_talk(u):
 			continue
-		if int(_f(u, "team", -9.0)) != team:
-			continue
-		if _mind(u) < 40.0:
+		var p: Dictionary = _prof.get((u as Node).get_instance_id(), {})
+		if float(p.get("mind", 70.0)) < 40.0:
 			continue
 		pool.append(u)
 	if pool.is_empty():
@@ -814,12 +911,11 @@ func _team_speaker(units: Array, team: int) -> Node:
 
 func _random_speaker(units: Array, min_mind: float) -> Node:
 	var pool: Array = []
-	for u in units:
-		if u == null or not is_instance_valid(u):
+	for u in _live_cache:
+		if not _can_talk(u):
 			continue
-		if _b(u, "dead") or _b(u, "retired") or _b(u, "downed"):
-			continue
-		if _mind(u) < min_mind:
+		var p: Dictionary = _prof.get((u as Node).get_instance_id(), {})
+		if float(p.get("mind", 70.0)) < min_mind:
 			continue
 		pool.append(u)
 	if pool.is_empty():
@@ -830,36 +926,35 @@ func _random_speaker(units: Array, min_mind: float) -> Node:
 func _spotted(u: Node) -> bool:
 	if not (u is Node3D):
 		return false
-	var team := int(_f(u, "team", -1.0))
+	var p: Dictionary = _prof.get(u.get_instance_id(), {})
+	var team := int(p.get("team", -1))
+	if team != 0 and team != 1:
+		return false
 	var up := (u as Node3D).global_position
-	for k in _prof.keys():
-		var p: Dictionary = _prof[k]
-		if bool(p.get("dead", false)):
+	var r2 := SPOT_RANGE * SPOT_RANGE
+	for m in (_live_by_team.get(1 - team, []) as Array):
+		if not (m is Node3D):
 			continue
-		var m := instance_from_id(k)
-		if m == null or not is_instance_valid(m) or not (m is Node3D):
-			continue
-		if int(_f(m, "team", -1.0)) == team:
-			continue
-		if (m as Node3D).global_position.distance_to(up) < SPOT_RANGE:
+		if (m as Node3D).global_position.distance_squared_to(up) < r2:
 			return true
 	return false
 
 
 func _broken_mates(u: Node) -> int:
-	var team := int(_f(u, "team", -2.0))
+	var p0: Dictionary = _prof.get(u.get_instance_id(), {})
+	var team := int(p0.get("team", -2))
+	if team != 0 and team != 1:
+		return 0
 	var up: Vector3 = (u as Node3D).global_position if u is Node3D else Vector3.ZERO
+	var r2 := 900.0
 	var n := 0
-	for k in _prof.keys():
-		var p: Dictionary = _prof[k]
-		if bool(p.get("dead", false)) or float(p.get("mind", 100.0)) >= 26.0:
+	for m in (_live_by_team.get(team, []) as Array):
+		if not (m is Node3D) or m == u:
 			continue
-		var m := instance_from_id(k)
-		if m == null or not is_instance_valid(m) or not (m is Node3D) or m == u:
+		var mp: Dictionary = _prof.get((m as Node).get_instance_id(), {})
+		if float(mp.get("mind", 100.0)) >= 26.0:
 			continue
-		if int(_f(m, "team", -3.0)) != team:
-			continue
-		if (m as Node3D).global_position.distance_to(up) < 30.0:
+		if (m as Node3D).global_position.distance_squared_to(up) < r2:
 			n += 1
 	return n
 
@@ -867,7 +962,8 @@ func _broken_mates(u: Node) -> int:
 func _enemy_veh_near(u: Node, vehicles: Array, r: float) -> bool:
 	if not (u is Node3D):
 		return false
-	var tm := int(_f(u, "team", -9.0))
+	var p0: Dictionary = _prof.get(u.get_instance_id(), {})
+	var tm := int(p0.get("team", -9))
 	var up := (u as Node3D).global_position
 	var r2 := r * r
 	for v in vehicles:
@@ -886,18 +982,16 @@ func _enemy_veh_near(u: Node, vehicles: Array, r: float) -> bool:
 func _in_fight(u: Node) -> bool:
 	if not (u is Node3D):
 		return false
-	var tm := int(_f(u, "team", -9.0))
+	var p0: Dictionary = _prof.get(u.get_instance_id(), {})
+	var tm := int(p0.get("team", -9))
+	if tm != 0 and tm != 1:
+		return false
 	var up := (u as Node3D).global_position
-	for k in _prof.keys():
-		var p: Dictionary = _prof[k]
-		if bool(p.get("dead", false)):
+	var r2 := 6400.0
+	for m in (_live_by_team.get(1 - tm, []) as Array):
+		if not (m is Node3D):
 			continue
-		var m := instance_from_id(k)
-		if m == null or not is_instance_valid(m) or not (m is Node3D):
-			continue
-		if int(_f(m, "team", -8.0)) == tm:
-			continue
-		if (m as Node3D).global_position.distance_to(up) < 80.0:
+		if (m as Node3D).global_position.distance_squared_to(up) < r2:
 			return true
 	return false
 
@@ -1011,32 +1105,42 @@ func _refresh_top_ranks(units: Array, out: Array) -> void:
 
 # ------------------------------------------------------------------ 双人情境对话
 
-func _run_pairs(units: Array, out: Array) -> void:
+func _run_pairs(units: Array, vehicles: Array, out: Array) -> void:
 	if _t < _pair_at or _t < _pair_cool:
 		return
-	_pair_at = _t + randf_range(30.0, 60.0)
+	_pair_at = _t + randf_range(26.0, 52.0)
 	var cand: Array = []
-	var n := units.size()
-	for i in n:
-		var a: Node = units[i]
-		if not _can_talk(a):
+	for tm in [0, 1]:
+		var pool_u: Array = []
+		for u in (_live_by_team.get(tm, []) as Array):
+			if _can_talk(u):
+				var pu: Dictionary = _prof.get((u as Node).get_instance_id(), {})
+				if not pu.is_empty():
+					pool_u.append([u, pu])
+		if pool_u.size() < 2:
 			continue
-		var pa: Dictionary = _prof.get(a.get_instance_id(), {})
-		if pa.is_empty():
-			continue
-		for j in range(i + 1, n):
-			var b: Node = units[j]
-			if not _can_talk(b):
-				continue
-			if int(_f(a, "team", -1.0)) != int(_f(b, "team", -2.0)):
-				continue
-			var d := (a as Node3D).global_position.distance_to((b as Node3D).global_position)
-			if d > 26.0:
-				continue
-			var pb: Dictionary = _prof.get(b.get_instance_id(), {})
-			if pb.is_empty():
-				continue
-			cand.append([a, b, pa, pb])
+		pool_u.shuffle()
+		var probes := mini(pool_u.size(), 18)
+		for i in probes:
+			var a: Node = pool_u[i][0]
+			var pa: Dictionary = pool_u[i][1]
+			var ap := (a as Node3D).global_position
+			var best_j := -1
+			var best_d2 := 1600.0
+			for j in pool_u.size():
+				if j == i:
+					continue
+				var b0: Node = pool_u[j][0]
+				var d2 := ap.distance_squared_to((b0 as Node3D).global_position)
+				if d2 < best_d2:
+					best_d2 = d2
+					best_j = j
+			if best_j >= 0:
+				cand.append([a, pool_u[best_j][0], pa, pool_u[best_j][1], sqrt(best_d2)])
+				if cand.size() >= 18:
+					break
+		if cand.size() >= 18:
+			break
 	if cand.is_empty():
 		return
 	cand.shuffle()
@@ -1045,20 +1149,29 @@ func _run_pairs(units: Array, out: Array) -> void:
 		var dl: Array = DATA.DRONE_HIDDEN.get("PAIR", [])
 		if not dl.is_empty() and randf() < 0.30:
 			var c0: Array = cand[0]
-			var dp := {"id": "p_drone_1", "need": "SAME", "lines": dl}
+			var dp := {"id": "p_drone_1", "need": "SAME", "r": 26.0, "lines": dl}
 			_play_pair("p_drone_1", dp, c0[0], c0[1], c0[2], c0[3], out)
 			return
+	var pairs_avail: Array = []
 	for pair in DATA.PAIRS:
 		var pid := String(pair.get("id", ""))
-		if bool(_pair_done.get(pid, false)):
-			continue
+		if not bool(_pair_done.get(pid, false)):
+			pairs_avail.append(pair)
+	if pairs_avail.is_empty():
+		return
+	pairs_avail.shuffle()
+	for pair in pairs_avail:
+		var pid := String(pair.get("id", ""))
 		var need := String(pair.get("need", "SAME"))
+		var max_r := float(pair.get("r", 26.0))
 		for c in cand:
+			if float(c[4]) > max_r:
+				continue
 			var a2: Node = c[0]
 			var b2: Node = c[1]
 			var pa2: Dictionary = c[2]
 			var pb2: Dictionary = c[3]
-			if not _pair_ok(pid, a2):
+			if not _pair_ok(pid, a2, b2, pa2, pb2, vehicles):
 				continue
 			if need == "NEW_VET":
 				var ra := String(pa2.get("per", ""))
@@ -1074,13 +1187,31 @@ func _run_pairs(units: Array, out: Array) -> void:
 			return
 
 
-func _pair_ok(pid: String, u: Node) -> bool:
+func _pair_ok(pid: String, a: Node, b: Node, pa: Dictionary, pb: Dictionary, vehicles: Array) -> bool:
 	if pid.begins_with("p_win"):
 		return _over
+	if pid.begins_with("p_after"):
+		return _over or (not _in_fight(a) and _t > 120.0)
 	if pid.begins_with("p_retreat"):
-		return _mind(u) < 26.0 or _broken_mates(u) >= 1
-	if pid.begins_with("p_hurt") or pid.begins_with("p_blast") or pid.begins_with("p_loss") or pid.begins_with("p_spot"):
-		return _in_fight(u)
+		return float(pa.get("mind", 70.0)) < 35.0 or float(pb.get("mind", 70.0)) < 35.0 or _broken_mates(a) >= 1
+	if pid == "p_armor_fear":
+		return _enemy_veh_near(a, vehicles, 140.0)
+	if pid == "p_ammo_low":
+		var am := float(pa.get("ammo", -1.0))
+		var bm := float(pb.get("ammo", -1.0))
+		return (am >= 0.0 and am <= 10.0) or (bm >= 0.0 and bm <= 10.0) or _in_fight(a)
+	if pid == "p_medic_1" or pid == "p_tourniquet_1" or pid == "p_creed_1" or pid.begins_with("p_hurt"):
+		return float(pa.get("hp", 100.0)) < 85.0 or float(pb.get("hp", 100.0)) < 85.0 or _in_fight(a)
+	if pid == "p_trench_1":
+		return _in_cover(a) or bool(pa.get("dig", false)) or _in_fight(a)
+	if pid.begins_with("p_blast") or pid.begins_with("p_loss") or pid.begins_with("p_spot") \
+			or pid == "p_sniper_1" or pid == "p_smoke_1" or pid.begins_with("p_creed_"):
+		return _in_fight(a)
+	# 日常/想家/环境/新老兵闲聊：交火贴脸且垂危时不闲聊
+	if float(pa.get("hp", 100.0)) < 50.0 or float(pb.get("hp", 100.0)) < 50.0:
+		return false
+	if pid.begins_with("p_home") or pid.begins_with("p_long") or pid.begins_with("p_nv"):
+		return not _in_fight(a) and float(pa.get("sup", 0.0)) < 0.3
 	return true
 
 
@@ -1089,6 +1220,9 @@ func _can_talk(u: Node) -> bool:
 		return false
 	if not (u is Node3D):
 		return false
+	var p: Dictionary = _prof.get(u.get_instance_id(), {})
+	if not p.is_empty():
+		return not bool(p.get("dead", false)) and not bool(p.get("downed", false))
 	return not _b(u, "dead") and not _b(u, "downed") and not _b(u, "retired")
 
 
@@ -1105,12 +1239,13 @@ func _play_pair(pid: String, pair: Dictionary, a: Node, b: Node, pa: Dictionary,
 		if r.size() < 2:
 			continue
 		var who := String(r[0])
-		var txt := String(r[1])
-		var u: Node = a
-		if who == "B":
-			u = b
+		var u: Node = a if who != "B" else b
+		var mate: Node = b if who != "B" else a
+		var txt := _fill(u, String(r[1]))
+		if txt.is_empty():
+			continue
 		out.append({
-			"unit": u, "text": txt, "pool": "PAIR", "prio": 2,
+			"unit": u, "mate": mate, "pair_id": pid, "text": txt, "pool": "PAIR", "prio": 2,
 			"id": "pair_" + pid + "_" + str(abs(txt.hash())),
 			"per": "", "fam": "", "delay": delay, "no_cool": true
 		})
@@ -1121,6 +1256,9 @@ func _play_pair(pid: String, pair: Dictionary, a: Node, b: Node, pa: Dictionary,
 # ------------------------------------------------------------------ 战斗结束
 
 func _check_end(alive_side: Dictionary, units: Array, out: Array) -> void:
+	if _game != null and is_instance_valid(_game) and _b(_game, "match_over"):
+		_over = true
+		return
 	var zero := -1
 	var winner := -1
 	for side in alive_side.keys():
@@ -1170,8 +1308,13 @@ func _push(u: Node, p: Dictionary, pool: String, chance: float, out: Array, forc
 		if _t - float(tag_at.get(pool, -999.0)) < TAG_COOL:
 			return false
 
-	var emo := _emo(_mind(u))
-	var tkey := int(_f(u, "team", -9.0))
+	var emo := _emo(float(p.get("mind", 70.0)))
+	var em_allow: Variant = _pool_emo_sets.get(pool, null)
+	if em_allow is Dictionary and not (em_allow as Dictionary).has(emo):
+		return false
+	var tkey := int(p.get("team", -9))
+	if tkey < -1:
+		tkey = int(_f(u, "team", -9.0))
 	var mem: Array = p.get("mem", [])
 	var tmem: Array = _team_mem.get(tkey, [])
 	var said_list: Dictionary = p.get("said", {})
@@ -1270,24 +1413,21 @@ func _select_usable(pool: String, emo: String, p: Dictionary, u: Node, mem: Arra
 				var plid := "per_" + pool + "_" + str(abs(txt.hash()))
 				if _line_usable(plid, pool, mem, tmem, said_list):
 					return [plid, txt, "", "ALL"]
-	var arr: Array = DATA.POOLS.get(pool, [])
-	if arr.is_empty():
+	_build_pool_index()
+	var idx_arr: Array = _pool_index.get(pool, [])
+	if idx_arr.is_empty():
 		return []
 	var fam := String(p.get("fam", "ALL"))
 	var ok: Array = []
-	for row in arr:
-		var r: Array = row
-		if r.size() < 3:
+	for item_v in idx_arr:
+		var item: Dictionary = item_v
+		var eset: Dictionary = item["emo"]
+		if not eset.is_empty() and not eset.has(emo):
 			continue
-		var es := String(r[2])
-		if es != "" and not es.split(",").has(emo):
+		var fset: Dictionary = item["fam"]
+		if not fset.is_empty() and not fset.has(fam):
 			continue
-		var f := ""
-		if r.size() >= 4:
-			f = String(r[3])
-		if f != "" and f != "ALL" and not f.split(",").has(fam):
-			continue
-		ok.append(r)
+		ok.append(item["row"])
 	if ok.is_empty():
 		return []
 	var tries := mini(ok.size(), 4)
@@ -1418,6 +1558,11 @@ func _fill(u: Node, text: String) -> String:
 		out = out.replace("{target}", _enemy_word(u))
 	if out.contains("{point}"):
 		out = out.replace("{point}", _point_word(u))
+	if out.contains("{"):
+		if _ph_re == null:
+			_ph_re = RegEx.new()
+			_ph_re.compile("\\{[a-zA-Z0-9_]+\\}")
+		out = _ph_re.sub(out, "", true).replace("  ", " ").strip_edges()
 	return out
 
 
@@ -1457,18 +1602,21 @@ func _near_enemy(u: Node) -> Node:
 				return null
 			if is_instance_valid(ce as Object):
 				return ce as Node
-	var tm := int(_f(u, "team", -9.0))
+	var p0: Dictionary = _prof.get(uid, {})
+	var tm := int(p0.get("team", -9))
+	if tm < 0:
+		tm = int(_f(u, "team", -9.0))
+	var opp := 1 - tm
+	var pool_opp: Array = _live_by_team.get(opp, _live_units()) if (opp == 0 or opp == 1) else _live_units()
 	var up := (u as Node3D).global_position
 	var best: Node = null
-	var bd := 1e9
-	for m in _live_units():
+	var bd := INF
+	for m in pool_opp:
 		if not (m is Node3D):
 			continue
-		if int(_f(m, "team", -8.0)) == tm:
-			continue
-		var d := (m as Node3D).global_position.distance_to(up)
-		if d < bd:
-			bd = d
+		var d2 := (m as Node3D).global_position.distance_squared_to(up)
+		if d2 < bd:
+			bd = d2
 			best = m
 	_ne_cache[uid] = [best, _t]
 	return best
@@ -1514,10 +1662,8 @@ func _team_centre(team: int) -> Vector3:
 			return ca[0]
 	var sum := Vector3.ZERO
 	var n := 0
-	for m in _live_units():
+	for m in (_live_by_team.get(team, []) as Array):
 		if not (m is Node3D):
-			continue
-		if int(_f(m, "team", -9.0)) != team:
 			continue
 		sum += (m as Node3D).global_position
 		n += 1
@@ -1609,18 +1755,19 @@ func _mate_name(u: Node) -> String:
 		var ma: Array = mc
 		if _t - float(ma[1]) < 1.2:
 			return String(ma[0])
-	var tm := int(_f(u, "team", -9.0))
+	var p0: Dictionary = _prof.get(uid, {})
+	var tm := int(p0.get("team", -9))
+	if tm < 0:
+		tm = int(_f(u, "team", -9.0))
 	var up := (u as Node3D).global_position
 	var best: Node = null
-	var bd := 1e9
-	for m in _live_units():
+	var bd := MATE_RANGE * MATE_RANGE
+	for m in (_live_by_team.get(tm, []) as Array):
 		if m == u or not (m is Node3D):
 			continue
-		if int(_f(m, "team", -8.0)) != tm:
-			continue
-		var d := (m as Node3D).global_position.distance_to(up)
-		if d < bd and d < MATE_RANGE:
-			bd = d
+		var d2 := (m as Node3D).global_position.distance_squared_to(up)
+		if d2 < bd:
+			bd = d2
 			best = m
 	if best == null:
 		_mate_cache[uid] = ["兄弟", _t]

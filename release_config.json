@@ -1,6 +1,6 @@
 {
   "mod_name": "Defilade 观战指挥整合包",
-  "version": "v1.0.0",
+  "version": "v2.0.0",
   "game_version": "v0.1.212",
   "repo": "5khw5dbt79-glitch/defilade-spectator-mod",
   "release_tag": "latest",
@@ -10,9 +10,10 @@
   "zip_prefix": "Defilade-Spectator-ModPack",
   "source_game_dir": "D:\\steam\\steamapps\\common\\Defilade Demo",
   "changelog": [
-    "整合简体中文汉化 + 联机解锁 + 倍速条 + 观战增强与实时指挥系统",
-    "观战增强：实时指挥条（蓝/红方切换、合兵攻点、集结、攻A/B/C点、援选中、交还AI）",
-    "载具详情卡重做：按席位索引识别驾驶员/炮手/机枪手，汇总车组与载具击杀击毁战绩",
-    "修复全面板点击跳转、左栏滚轮/限高及全局加载"
+    "重大升级 v2.0.0：新增 AI 连-排-班三级指挥链（command_chain.gd），支持 5 套连长战术风格、落后抢点、背水一战重修与直升机经济调度",
+    "新增 3D 自由视角（Alt+C，避让 Steam F12 截屏与鼠标捕获卡死），以及跟随镜头 3 层防穿墙/防钻地保护（含阵亡抬高）",
+    "新增选中士兵/载具 3D 贴地攻击射程圈、全面板支持 × 关闭、U 键面板选择器与显隐配置持久化",
+    "新增指挥官世系图面板（Alt+L）与连/排长在任锁死机制，修复假升任/调离、合编残留与新局清零",
+    "优化对话调度与指挥链协同（dialogue_manager.gd），并完善接力踩旗、巩固进点与烟幕计数"
   ]
 }
