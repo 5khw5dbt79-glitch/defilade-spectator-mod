@@ -95,6 +95,8 @@ var _living := 0
 var _living_prev := 0
 var _chain_ck := false        # command_chain 是否接管军官频道
 var _chain_ck_at := -999.0
+var _sig_hooked := {}         # unit instance_id -> true（已挂载原版事件信号）
+var _sig_queue: Array = []    # 信号回调缓存队列，tick() 内统一出队推动对话
 
 
 func _init() -> void:
@@ -198,6 +200,8 @@ func reset() -> void:
 	_chain_ck_at = -999.0
 	_team_c.clear()
 	_ne_cache.clear()
+	_sig_hooked.clear()
+	_sig_queue.clear()
 	_mate_cache.clear()
 	_team_mem.clear()
 	_top_rank_uid.clear()
@@ -245,6 +249,8 @@ func tick(units: Array, vehicles: Array, dt: float, sur: Variant, game: Node) ->
 	_live_by_team = {0: [], 1: []}
 	_team_c.clear()
 	_ne_cache.clear()
+	_sig_hooked.clear()
+	_sig_queue.clear()
 	_mate_cache.clear()
 	if _t >= _drone_chk:
 		_drone_chk = _t + 2.0
@@ -260,6 +266,7 @@ func tick(units: Array, vehicles: Array, dt: float, sur: Variant, game: Node) ->
 		if p.is_empty():
 			p = _new_profile(uid)
 			_prof[uid] = p
+		_hook_soldier_signals(u, uid)
 		_track(u, p, out)
 		if not bool(p.get("dead", false)):
 			var side := int(p.get("team", -1))
@@ -268,6 +275,7 @@ func tick(units: Array, vehicles: Array, dt: float, sur: Variant, game: Node) ->
 			_live_cache.append(u)
 			if side == 0 or side == 1:
 				(_live_by_team[side] as Array).append(u)
+	_drain_signal_queue(out)
 	_live_at = _t
 
 	_resolve_blast(units, vehicles, out)
@@ -311,6 +319,7 @@ func _gc(units: Array) -> void:
 			gone.append(k)
 	for k in gone:
 		_prof.erase(k)
+		_sig_hooked.erase(k)
 	if _said.size() > 256:
 		var expired: Array = []
 		for sk in _said.keys():
@@ -373,8 +382,9 @@ func _track(u: Node, p: Dictionary, out: Array) -> void:
 	if hp < old_hp - 1.0 and not dead:
 		_blasts.append({"u": u, "d": old_hp - hp})
 
-	# 倒地 / 濒死 / 救援
-	if not old_down and downed and not dead:
+	# 倒地 / 濒死 / 救援（已由 Soldier.went_down 信号触发时避免重复轮询）
+	var sig_down := _t - float(p.get("sig_down_t", -99.0)) < 1.2
+	if not sig_down and not old_down and downed and not dead:
 		var dc := _f(u, "down_count", 0.0)
 		if hp < 15.0 or dc >= 2.0:
 			_push(u, p, "LASTWORDS", 1.0, out, true)
@@ -383,8 +393,9 @@ func _track(u: Node, p: Dictionary, out: Array) -> void:
 	elif revives > float(p.get("revives", 0.0)) and not dead:
 		_push(u, p, "REVIVE", 1.0, out, true)
 
-	# 阵亡 + 目睹者反应（投降/被俘单位离场时不报阵亡，改报投降）
-	if not old_dead and dead:
+	# 阵亡 + 目睹者反应（已由 Soldier.died 信号触发时避免重复轮询）
+	var sig_dead := _t - float(p.get("sig_dead_t", -99.0)) < 1.2
+	if not sig_dead and not old_dead and dead:
 		if _truthy(u.get("surrendered")) or _truthy(u.get("cuffed")):
 			_push(u, p, "SURRENDER", 1.0, out, true)
 			p["sur"] = true
@@ -475,9 +486,10 @@ func _track(u: Node, p: Dictionary, out: Array) -> void:
 			_push(u, p, "CUFF", 1.0, out)
 		p["cuff"] = cf
 
-		# 切入掩体完成：cover_entry_active 由 true 落回 false 的那一帧，25% 命中防刷屏
+		# 切入掩体完成：优先由 Soldier.cover_entry_finished 信号驱动，否则兜底轮询
 		var cv := _truthy(u.get("cover_entry_active"))
-		if bool(p.get("cover", false)) and not cv and randf() < 0.25:
+		var sig_cv := _t - float(p.get("sig_cover_t", -99.0)) < 1.5
+		if not sig_cv and bool(p.get("cover", false)) and not cv and randf() < 0.25:
 			_push(u, p, "COVER_IN", 1.0, out)
 		p["cover"] = cv
 
@@ -523,11 +535,106 @@ func _track(u: Node, p: Dictionary, out: Array) -> void:
 	p["alive"] = not dead
 
 
+func _hook_soldier_signals(u: Node, uid: int) -> void:
+	if _sig_hooked.has(uid):
+		return
+	_sig_hooked[uid] = true
+	if u.has_signal("went_down"):
+		var cb_down := Callable(self, "_on_sig_went_down")
+		if not u.is_connected("went_down", cb_down):
+			u.connect("went_down", cb_down)
+	if u.has_signal("died"):
+		var cb_died := Callable(self, "_on_sig_died")
+		if not u.is_connected("died", cb_died):
+			u.connect("died", cb_died)
+	if u.has_signal("fired"):
+		var cb_fired := Callable(self, "_on_sig_fired")
+		if not u.is_connected("fired", cb_fired):
+			u.connect("fired", cb_fired)
+	if u.has_signal("cover_entry_finished"):
+		var cb_cov := Callable(self, "_on_sig_cover_entry").bind(u)
+		if not u.is_connected("cover_entry_finished", cb_cov):
+			u.connect("cover_entry_finished", cb_cov)
+
+
+func _on_sig_went_down(who: Variant) -> void:
+	if who == null or not is_instance_valid(who as Object) or not (who is Node):
+		return
+	var u := who as Node
+	var p: Dictionary = _prof.get(u.get_instance_id(), {})
+	if p.is_empty():
+		return
+	p["sig_down_t"] = _t
+	var hp := _f(u, "hp", 100.0)
+	var dc := _f(u, "down_count", 0.0)
+	var pool := "LASTWORDS" if (hp < 15.0 or dc >= 2.0) else "DOWN"
+	_sig_queue.append({"u": u, "pool": pool, "prio": 1.0, "force": true, "loss_near": false})
+
+
+func _on_sig_died(who: Variant) -> void:
+	if who == null or not is_instance_valid(who as Object) or not (who is Node):
+		return
+	var u := who as Node
+	var p: Dictionary = _prof.get(u.get_instance_id(), {})
+	if p.is_empty():
+		return
+	p["sig_dead_t"] = _t
+	if _truthy(u.get("surrendered")) or _truthy(u.get("cuffed")):
+		p["sur"] = true
+		_sig_queue.append({"u": u, "pool": "SURRENDER", "prio": 1.0, "force": true, "loss_near": false})
+	else:
+		_sig_queue.append({"u": u, "pool": "DEAD", "prio": 1.0, "force": true, "loss_near": true})
+
+
+func _on_sig_fired(who: Variant, _from: Variant = null, _to: Variant = null, _hit: Variant = null) -> void:
+	if who == null or not is_instance_valid(who as Object) or not (who is Node):
+		return
+	var p: Dictionary = _prof.get((who as Node).get_instance_id(), {})
+	if not p.is_empty():
+		p["sig_fire_t"] = _t
+
+
+func _on_sig_cover_entry(_point: Variant, who: Variant) -> void:
+	if who == null or not is_instance_valid(who as Object) or not (who is Node):
+		return
+	var u := who as Node
+	if _b(u, "dead") or _b(u, "downed"):
+		return
+	var p: Dictionary = _prof.get(u.get_instance_id(), {})
+	if p.is_empty():
+		return
+	p["sig_cover_t"] = _t
+	if randf() < 0.25:
+		_sig_queue.append({"u": u, "pool": "COVER_IN", "prio": 1.0, "force": false, "loss_near": false})
+
+
+func _drain_signal_queue(out: Array) -> void:
+	if _sig_queue.is_empty():
+		return
+	var items := _sig_queue.duplicate()
+	_sig_queue.clear()
+	for ev in items:
+		var evd: Dictionary = ev
+		var u: Variant = evd.get("u")
+		if u == null or not is_instance_valid(u as Object) or not (u is Node):
+			continue
+		var un := u as Node
+		var p: Dictionary = _prof.get(un.get_instance_id(), {})
+		if p.is_empty():
+			continue
+		_push(un, p, String(evd.get("pool", "")), float(evd.get("prio", 1.0)), out, bool(evd.get("force", false)))
+		if bool(evd.get("loss_near", false)):
+			_loss_near(un, out)
+
+
 func _kill_plausible(u: Node) -> bool:
 	# record.downs 是按命中推算出来的，偶尔会把远处捡的人头也记上。
-	# 只认两种情形：60 m 内确有敌人，或 4 秒内自己刚击发过。
+	# 只认三种情形：60 m 内确有敌人、4 秒内信号记录到开火、或 fired_ms 在 4 秒内。
 	if not (u is Node3D):
 		return false
+	var p_u: Dictionary = _prof.get(u.get_instance_id(), {})
+	if _t - float(p_u.get("sig_fire_t", -99.0)) < 4.0:
+		return true
 	var e := _near_enemy(u)
 	if e != null and is_instance_valid(e) and (e is Node3D):
 		if (u as Node3D).global_position.distance_to((e as Node3D).global_position) <= 60.0:
@@ -1574,6 +1681,8 @@ func _live_units() -> Array:
 	# _team_mem 只由 reset() 负责清理。
 	_team_c.clear()
 	_ne_cache.clear()
+	_sig_hooked.clear()
+	_sig_queue.clear()
 	_mate_cache.clear()
 	var out: Array = []
 	for k in _prof.keys():

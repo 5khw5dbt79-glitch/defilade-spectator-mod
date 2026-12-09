@@ -226,7 +226,43 @@ try {
     $userCfgPath = Join-Path $GameDir 'Defilade-spectator\spec_update_config.json'
     $oldCfg = Load-JsonFile $userCfgPath
 
-    Write-Host '正在写入 Mod 整合包文件（汉化 + 联机解锁 + 倍速 + 观战指挥 + 在线更新）……' -ForegroundColor Gray
+    $isPure = (-not (Test-Path -LiteralPath (Join-Path $modSrc 'Defilade-lan') -PathType Container)) -and `
+              (-not (Test-Path -LiteralPath (Join-Path $modSrc 'Defilade-zh-CN\localize.gd') -PathType Leaf))
+
+    # 切换版本/覆盖升级前清理旧版残留文件，避免整合版与纯净版互切时遗留冗余模块
+    $oldTracked = Load-JsonFile $manifestTrack
+    if ($oldTracked -and $oldTracked.overlay_files) {
+        foreach ($oldRel in @($oldTracked.overlay_files)) {
+            $oldRelStr = [string]$oldRel
+            if ([string]::IsNullOrWhiteSpace($oldRelStr)) { continue }
+            $srcEquiv = Join-Path $modSrc $oldRelStr
+            $dstOld   = Join-Path $GameDir $oldRelStr
+            if (-not (Test-Path -LiteralPath $srcEquiv -PathType Leaf) -and (Test-Path -LiteralPath $dstOld -PathType Leaf)) {
+                Remove-Item -LiteralPath $dstOld -Force
+            }
+        }
+    }
+    if ($isPure) {
+        foreach ($extraDir in @('Defilade-lan', 'Defilade-speed', 'Defilade-updater')) {
+            $edp = Join-Path $GameDir $extraDir
+            if (Test-Path -LiteralPath $edp -PathType Container) {
+                Remove-Item -LiteralPath $edp -Recurse -Force
+            }
+        }
+        foreach ($extraRel in @(
+            'Defilade-zh-CN\localize.gd', 'Defilade-zh-CN\zh.json', 'Defilade-zh-CN\zh_util.gd',
+            'Defilade-zh-CN\resources.zip', 'Defilade-zh-CN\switch.ps1',
+            '启用中文.cmd', '恢复英文.cmd', '检查更新.cmd'
+        )) {
+            $efp = Join-Path $GameDir $extraRel
+            if (Test-Path -LiteralPath $efp -PathType Leaf) {
+                Remove-Item -LiteralPath $efp -Force
+            }
+        }
+        Write-Host '正在写入观战纯净版文件（仅观战 HUD + 指挥链 + 无线电对话 + 最小引导）……' -ForegroundColor Gray
+    } else {
+        Write-Host '正在写入 Mod 整合包文件（汉化 + 联机解锁 + 倍速 + 观战指挥 + 在线更新）……' -ForegroundColor Gray
+    }
     $copiedList = New-Object System.Collections.Generic.List[string]
     $modSrcLen = $modSrc.TrimEnd('\').Length + 1
     Get-ChildItem -LiteralPath $modSrc -Recurse -File | ForEach-Object {
@@ -260,14 +296,20 @@ try {
     ($trackObj | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $manifestTrack -Encoding UTF8
 
     $instInfo = Load-JsonFile (Join-Path $GameDir 'Defilade-spectator\spec_installed.json')
-    $verStr = if ($instInfo -and $instInfo.version) { [string]$instInfo.version } else { 'v1.0.0' }
+    $verStr = if ($instInfo -and $instInfo.version) { [string]$instInfo.version } else { 'v3.0.0' }
+    $titleStr = if ($instInfo -and $instInfo.mod_name) { [string]$instInfo.mod_name } elseif ($isPure) { 'Defilade 观战指挥纯净版' } else { 'Defilade 观战指挥整合包' }
 
     Write-Host ''
     Write-Host '============================================================' -ForegroundColor Green
-    Write-Host ("  安装成功！Defilade 观战指挥整合包 ($verStr) 已就绪") -ForegroundColor Green
+    Write-Host ("  安装成功！$titleStr ($verStr) 已就绪") -ForegroundColor Green
     Write-Host '  - 直接从 Steam 启动游戏即可生效' -ForegroundColor White
-    Write-Host '  - 以后更新可运行游戏目录内的「检查Mod更新.cmd」' -ForegroundColor White
-    Write-Host '  - 如需恢复英文原版可运行「恢复英文.cmd」或「卸载mod.cmd」' -ForegroundColor White
+    if ($isPure) {
+        Write-Host '  - 纯净版保持原版英文与原版规则（不含汉化 / 联机解锁 / 倍速模块）' -ForegroundColor White
+        Write-Host '  - 如需恢复原版可运行「卸载mod.cmd」' -ForegroundColor White
+    } else {
+        Write-Host '  - 以后更新可运行游戏目录内的「检查Mod更新.cmd」' -ForegroundColor White
+        Write-Host '  - 如需恢复英文原版可运行「恢复英文.cmd」或「卸载mod.cmd」' -ForegroundColor White
+    }
     Write-Host '============================================================' -ForegroundColor Green
     exit 0
 }

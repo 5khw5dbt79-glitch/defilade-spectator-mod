@@ -15,5 +15,5 @@
                     "https://gh-proxy.com/",
                     "https://ghproxy.net/"
                 ],
-    "_comment":  "填入你的 GitHub 仓库（如 owner/repo）后重新打包即可启用在线更新；支持 GitHub Releases 直连、jsDelivr CDN 与国内加速镜像。"
+    "_comment":  "支持 GitHub Releases 直连、jsDelivr CDN 与国内加速镜像在线更新。"
 }

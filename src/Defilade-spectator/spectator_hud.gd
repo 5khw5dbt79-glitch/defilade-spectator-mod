@@ -12,37 +12,36 @@ const TICK := 0.16
 const RESCAN := 1.0
 const BUBBLE_MAX := 12      # 军官对话系统产出密度高；8 条实测仍会满载（73 人同时说话），放到 12
 const FEED_MAX := 7
-const FEED_LIFE := 16.0
+const FEED_LIFE := 90.0
 const UNIT_COOL := 7.0
 
-# 以下色值全部来自运行时实测（spec_probe3.txt / NATIVE UI TREE）
-# 原版面板底 121316ed / 速度条 14171cdb / 按钮 1a1a1a99
-const C_INK := Color(0.90, 0.92, 0.90, 1.0)
-const C_DIM := Color(0.55, 0.64, 0.72, 1.0)
-const C_AMBER := Color(0.851, 0.651, 0.220, 1.0)   # 原版 d9a638（指挥条边框）
+# 以下色值全面对齐原版 HudLook / Dossier（scripts/ui/hud_look.gd + scripts/misc/dossier.gd）
+const C_INK := Color(0.955, 0.958, 0.955, 1.0)     # Dossier.INK
+const C_DIM := Color(0.77, 0.79, 0.81, 1.0)        # Dossier.DIM
+const C_MUTE := Color(0.63, 0.66, 0.70, 1.0)       # Dossier.MUTE
+const C_AMBER := Color(0.980, 0.700, 0.360, 1.0)   # HudLook.AMBER / Dossier.WARN
 const C_BLUE := Color(0.34, 0.72, 0.95, 1.0)
 const C_RED := Color(0.94, 0.47, 0.36, 1.0)
-const C_OK := Color(0.33, 0.85, 0.59, 1.0)
-const C_CALM := Color(0.66, 0.88, 0.40, 1.0)
-const C_WARN := Color(0.98, 0.55, 0.24, 1.0)
-const C_BAD := Color(0.95, 0.36, 0.36, 1.0)
-const C_TRACK := Color(0.165, 0.188, 0.220, 1.0)
-const C_GOLD := Color(0.95, 0.78, 0.35, 1.0)
+const C_OK := Color(0.50, 0.80, 0.58, 1.0)         # Dossier.CALM
+const C_CALM := Color(0.50, 0.80, 0.58, 1.0)
+const C_WARN := Color(0.980, 0.700, 0.360, 1.0)
+const C_BAD := Color(1.0, 0.50, 0.44, 1.0)         # Dossier.BAD
+const C_TRACK := Color(0.024, 0.027, 0.031, 0.52)  # HudLook.WELL
+const C_GOLD := Color(0.933, 0.808, 0.557, 1.0)    # HudLook.GOLD
 const C_STEEL := Color(0.80, 0.84, 0.88, 1.0)
-const C_HEAD := Color(0.60, 0.65, 0.70, 1.0)
+const C_HEAD := Color(0.933, 0.808, 0.557, 0.92)   # 原版微标题暖金色
 # 气泡阵营色竖条（暗底上用，比 C_BLUE/C_RED 更饱和）
 const C_BUB_BLUE := Color(0.302, 0.651, 1.0, 1.0)    # #4DA6FF
 const C_BUB_RED := Color(0.878, 0.353, 0.278, 1.0)    # #E05A47
 
-# ---- 字号阶梯：层级靠 size+weight 一组建立，不靠单一尺寸 ----
-# ---- 材质三档：浮层 / 常规 / 焦点。越实承载的层级越高 ----
+# ---- 材质三档：对齐原版 HudLook.SMOKE / WELL / Dossier.GLASS ----
+const MAT_2 := Color(0.036, 0.039, 0.046, 0.84)    # 原版烟熏玻璃底（兼顾雪地清晰度）
+const MAT_3 := Color(0.056, 0.050, 0.042, 0.88)    # 焦点烟熏玻璃（微暖金底）
 
-const MAT_2 := Color(0.071, 0.075, 0.086, 0.88)   # 原版 121316
-
-const MAT_3 := Color(0.078, 0.090, 0.110, 0.94)   # 原版 14171cdb
-
-# 材质边缘：光打在浮层顶边，替代封闭外框
-const EDGE := Color(0.322, 0.349, 0.400, 0.62)   # 原版 rim 525966bf
+# 材质边缘：光打在浮层顶边（HudLook.RIM_HI / HAIR）
+const EDGE := Color(1.0, 1.0, 1.0, 0.28)
+const C_HAIR := Color(1.0, 1.0, 1.0, 0.16)         # HudLook.HAIR
+const C_WELL := Color(0.024, 0.027, 0.031, 0.46)   # HudLook.WELL
 
 # well：进度凹槽。必须比面板底更暗 + 顶部一道内阴影，才有"陷进去"的物理感
 const HIT_HOLD := 3.5
@@ -198,8 +197,12 @@ var _ctrl_pill: PanelContainer = null
 var _ctrl_icon: ColorRect = null
 var _ctrl_lbl: Label = null
 var _ctrl_sw: ColorRect = null
+var _view_btn: Button = null
+var _scope_btn: Button = null
 var _pin_btn: Button = null
 var _close_btn: Button = null
+var _top_row_cls: Script = null
+var _scope_view_cls: Script = null
 var _sel_pin := false
 var _sel_frozen := false
 var _veh_stats_open := false
@@ -224,7 +227,14 @@ var _pane_vis := {
 	"rank": true,
 	"rescue": true,
 	"feed": true,
+	"radio": true,
+	"orders": true,
 }
+var _show_tac := true
+var _radio_mod: RefCounted = null
+var _radio_wrap: PanelContainer = null
+var _orders_mod: RefCounted = null
+var _orders_wrap: PanelContainer = null
 var _pane_menu: PanelContainer = null
 var _pane_menu_btn: Button = null
 var _pane_menu_btns := {}
@@ -379,6 +389,18 @@ var _fc_drag_moved := 0.0
 var _fc_drag_pos := Vector2.ZERO
 var _fc_mouse_lock := false
 var _fc_follow_prev := Vector3.INF
+var _post_cam_hook: Node = null
+var _tp_target_id := 0
+var _tp_yaw := 0.0
+var _tp_pitch := -0.19
+var _tp_dist := 3.2
+var _tp_pos := Vector3.ZERO
+var _tp_has_pos := false
+var _tp_manual := false
+var _tp_look_drag := false
+var _tp_look_btn := 0
+var _tp_drag_moved := 0.0
+var _tp_last_mode := 0
 const CAM_MIN_GROUND_H := 1.25  # 相机最低离地高度（米），彻底防钻地
 const CAM_WALL_MARGIN  := 0.40  # 撞墙时往回缩的安全边距
 var _show_range := true
@@ -399,6 +421,7 @@ var _chat_at := 6.0
 var _said_by := {}
 var _last_downs := {}
 var _pending := {}
+var _ko_notified := {}
 var _tic := ""
 var _dlg: Variant = null
 var _dlg_on := true
@@ -528,10 +551,49 @@ class AmmoPaint:
 			hud.call("_paint_ammo", self)
 
 
+## 复刻原版 HudLook.hair() 两端渐隐分割线
+class HairPaint:
+	extends Control
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(0.0, 3.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	func _draw() -> void:
+		var w := size.x
+		if w < 12.0:
+			return
+		var y := 1.0
+		var m0 := lerpf(0.0, w, 0.09)
+		var m1 := lerpf(0.0, w, 0.91)
+		var k := Color(1.0, 1.0, 1.0, 0.16)
+		var z := Color(1.0, 1.0, 1.0, 0.0)
+		draw_polyline_colors(
+			PackedVector2Array([Vector2(0.0, y), Vector2(m0, y), Vector2(m1, y), Vector2(w, y)]),
+			PackedColorArray([z, k, k, z]), 1.0
+		)
+
+
+## 在 game._process(priority=0) 之后修正原版 UnitCam 第三人称过肩机位与鼠标环绕
+class PostCamHook:
+	extends Node
+	var hud: Node = null
+
+	func _process(delta: float) -> void:
+		if hud != null and is_instance_valid(hud):
+			hud.call("_post_unit_cam_tick", delta)
+
+
 # ------------------------------------------------------------------ 生命周期
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_post_cam_hook = PostCamHook.new()
+	(_post_cam_hook as PostCamHook).hud = self
+	_post_cam_hook.process_mode = Node.PROCESS_MODE_ALWAYS
+	_post_cam_hook.process_priority = 100
+	add_child(_post_cam_hook)
 	_sp_base_phys = Engine.max_physics_steps_per_frame
 	_sp_ext = FileAccess.file_exists(
 		OS.get_executable_path().get_base_dir().path_join("Defilade-speed/speed_patch.gd"))
@@ -781,9 +843,27 @@ func _notification(what: int) -> void:
 			_fc_look_btn = 0
 			_fc_mouse_lock = false
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if _tp_look_drag:
+			_end_tp_look_drag()
 
 
 func _input(event: InputEvent) -> void:
+	if _tp_look_drag:
+		if event is InputEventMouseMotion:
+			var mm_tp := event as InputEventMouseMotion
+			_tp_drag_moved += mm_tp.relative.length()
+			_tp_apply_look(mm_tp.relative)
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventMouseButton:
+			var mb_tp := event as InputEventMouseButton
+			if not mb_tp.pressed and mb_tp.button_index == _tp_look_btn:
+				var quick_tp := (_tp_look_btn == MOUSE_BUTTON_RIGHT and _tp_drag_moved < 5.0)
+				_end_tp_look_drag()
+				if quick_tp:
+					_tp_manual = false
+				get_viewport().set_input_as_handled()
+				return
 	if not _free_cam or _game == null:
 		return
 	if _fc_mouse_lock:
@@ -898,6 +978,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif ke.keycode == KEY_V and _free_cam:
 			_set_fc_mouse_lock(not _fc_mouse_lock)
 			get_viewport().set_input_as_handled()
+		elif ke.keycode == KEY_V and not ke.alt_pressed and not ke.ctrl_pressed and not _free_cam:
+			if _cycle_unit_view():
+				get_viewport().set_input_as_handled()
+		elif ke.keycode == KEY_T and not ke.alt_pressed and not ke.ctrl_pressed:
+			if _toggle_scope_view():
+				get_viewport().set_input_as_handled()
 		elif _free_cam and (ke.keycode == KEY_W or ke.keycode == KEY_S or ke.keycode == KEY_A or ke.keycode == KEY_D or ke.keycode == KEY_Q or ke.keycode == KEY_E or ke.keycode == KEY_UP or ke.keycode == KEY_DOWN or ke.keycode == KEY_LEFT or ke.keycode == KEY_RIGHT):
 			get_viewport().set_input_as_handled()
 		elif ke.keycode == KEY_F1:
@@ -919,12 +1005,29 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _sp_set(SP_DEFAULT):
 				get_viewport().set_input_as_handled()
 		elif ke.keycode == KEY_ESCAPE:
-			if _pane_menu != null and _pane_menu.visible:
+			if _native_scope_active():
+				_close_native_scope()
+				get_viewport().set_input_as_handled()
+			elif _native_unit_view_mode() != 0:
+				_stop_native_unit_cam()
+				_render_detail()
+				_render_top()
+				get_viewport().set_input_as_handled()
+			elif _free_cam:
+				_set_free_cam(false)
+				get_viewport().set_input_as_handled()
+			elif _pane_menu != null and _pane_menu.visible:
 				_close_pane_menu()
 				get_viewport().set_input_as_handled()
 			elif _lin_panel != null and _lin_panel.visible:
 				_lin_panel.visible = false
 				_refresh_pane_menu()
+				get_viewport().set_input_as_handled()
+			elif _orders_mod != null and bool(_orders_mod.call("is_picking")):
+				_orders_mod.call("cancel_pick")
+				get_viewport().set_input_as_handled()
+			elif _orders_mod != null and bool(_orders_mod.call("radial_visible")):
+				_orders_mod.call("close_radial")
 				get_viewport().set_input_as_handled()
 			elif _cmd_pick != "":
 				_cmd_set_pick("")
@@ -935,6 +1038,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mb := event as InputEventMouseButton
 		if not mb.pressed:
 			return
+		if _orders_mod != null and bool(_orders_mod.call("is_picking")):
+			if mb.button_index == MOUSE_BUTTON_RIGHT:
+				_orders_mod.call("cancel_pick")
+				get_viewport().set_input_as_handled()
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				var wpos_o: Variant = _screen_to_world(mb.position)
+				if wpos_o is Vector3:
+					_orders_mod.call("handle_pick_world", wpos_o as Vector3)
+					get_viewport().set_input_as_handled()
+					return
+		if _orders_mod != null and bool(_orders_mod.call("radial_visible")):
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_orders_mod.call("close_radial")
+				get_viewport().set_input_as_handled()
+				return
 		if _cmd_pick != "":
 			if mb.button_index == MOUSE_BUTTON_RIGHT:
 				_cmd_set_pick("")
@@ -964,10 +1083,31 @@ func _unhandled_input(event: InputEvent) -> void:
 				_fc_drag_pos = mb.position
 				get_viewport().set_input_as_handled()
 				return
+		if _native_unit_view_mode() == 2:
+			if mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_tp_step_dist(-0.45)
+				get_viewport().set_input_as_handled()
+				return
+			if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_tp_step_dist(0.45)
+				get_viewport().set_input_as_handled()
+				return
+			if mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
+				_tp_look_drag = true
+				_tp_look_btn = mb.button_index
+				_tp_drag_moved = 0.0
+				get_viewport().set_input_as_handled()
+				return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			_pick_at(mb.position)
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and (_sel != null or _sel_frozen):
-			_clear_sel(false)
+		elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if (_sel != null or _sel_frozen) and not mb.shift_pressed:
+				_clear_sel(false)
+			elif _orders_mod != null and not _free_cam and _native_unit_view_mode() != 2:
+				var rwpos: Variant = _screen_to_world(mb.position)
+				if rwpos is Vector3:
+					_orders_mod.call("show_radial", mb.position, rwpos as Vector3)
+					get_viewport().set_input_as_handled()
 
 
 func _chain() -> Variant:
@@ -1091,6 +1231,7 @@ func _on_match() -> void:
 	_said_by.clear()
 	_pending.clear()
 	_last_downs.clear()
+	_ko_notified.clear()
 	_queue.clear()
 	_vmax.clear()
 	_vkind.clear()
@@ -1101,6 +1242,10 @@ func _on_match() -> void:
 	_rank_bb_prev = ""
 	_rescue_bb_prev = ""
 	_feed_bb_prev = ""
+	if _radio_mod != null:
+		_radio_mod.call("reset")
+	if _orders_mod != null:
+		_orders_mod.call("reset")
 	_clear_outlines()
 	_squads.clear()
 	_sq_leader.clear()
@@ -1211,9 +1356,9 @@ const ST_ON := 2
 const ST_HOLD := 3
 const ST_HOT := 4
 const ST_DEAD := 5
-const ST_MODULE := 6           # 右侧战术模块：四边 1px 微亮描边，四块完全统一
+const ST_MODULE := 6           # 右侧战术模块：HudLook 统一玻璃边
 # 右侧四块（小地图 / 击杀榜 / 救援榜 / 击杀播报）的共用参数
-const EDGE_SOFT := Color(0.322, 0.349, 0.400, 0.38)   # 1px 微亮描边，比顶边 EDGE 更克制
+const EDGE_SOFT := Color(1.0, 1.0, 1.0, 0.12)   # 原版 HudLook.TILE_RIM 微亮轮廓
 const MINI_IN := COL_W - 12.0                        # _mini_wrap 内宽（面板 px=6 两侧）
 const MOD_IN := COL_W - 18.0                         # 文字面板内宽（面板 px=9 两侧）
 const R_GAP := 6.0                                   # 右侧列统一纵向间距
@@ -1237,26 +1382,40 @@ func _pane_sb(state: int, px: float, py: float, mb: float = -1.0) -> StyleBoxFla
 	match state:
 		ST_PLAIN:
 			bg = MAT_2
+			ecol = Color(1.0, 1.0, 1.0, 0.08)
+			eall = 1
 		ST_QUIET:
 			bg = MAT_2
+			ecol = EDGE_SOFT
+			eall = 1
 		ST_ON:
 			bg = MAT_3
-			ecol = EDGE
+			ecol = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.48)
 			etop = 1
+			eall = 1
 		ST_HOLD:
-			bg = MAT_3
-			ecol = Color(0.95, 0.72, 0.30, 0.34)
-			etop = 1
+			bg = Color(0.118, 0.090, 0.043, 0.78)
+			ecol = Color(C_AMBER.r, C_AMBER.g, C_AMBER.b, 0.78)
+			eall = 1
 		ST_HOT:
-			bg = MAT_3
-			ecol = Color(0.95, 0.72, 0.30, 0.62)
-			etop = 1
+			bg = Color(0.137, 0.082, 0.035, 0.84)
+			ecol = Color(C_AMBER.r, C_AMBER.g, C_AMBER.b, 0.90)
+			eall = 1
 		ST_DEAD:
-			bg = Color(0.094, 0.106, 0.118, 0.58)
+			bg = Color(0.024, 0.027, 0.031, 0.56)
+			ecol = Color(1.0, 1.0, 1.0, 0.08)
+			eall = 1
 		ST_MODULE:
 			bg = MAT_2
 			ecol = EDGE_SOFT
 			eall = 1
+			etop = 1
+	sb.bg_color = bg
+	sb.border_color = ecol
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.24)
+	sb.shadow_size = 10
+	sb.shadow_offset = Vector2(0.0, 3.0)
+	sb.corner_detail = 6
 	sb.bg_color = bg
 	sb.border_color = ecol
 	if eall > 0:
@@ -1341,6 +1500,16 @@ func _build() -> void:
 
 	_top = _panel(12.0, 6.0, 0.0, ST_ON)
 	_root.add_child(_top)
+	_top_row_cls = _resolve_cls_script("TopRow", [
+		"res://scripts/ui/top_row.gd",
+		"res://scripts/core/top_row.gd",
+		"res://scripts/misc/top_row.gd",
+	])
+	if _top_row_cls != null:
+		for md_tr in _top_row_cls.get_script_method_list():
+			if typeof(md_tr) == TYPE_DICTIONARY and String((md_tr as Dictionary).get("name", "")) == "fence":
+				_top_row_cls.call("fence", _top)
+				break
 	var trow := HBoxContainer.new()
 	trow.add_theme_constant_override("separation", 6)
 	trow.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1426,6 +1595,7 @@ func _build() -> void:
 	_left_tab_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tab_row.add_child(_left_tab_lbl)
 	tab_row.add_child(_make_chip_btn("×", "关闭左栏部队面板", false, _set_pane_visible.bind("left", false)))
+	lcol.add_child(HairPaint.new())
 	_left_scroll = ScrollContainer.new()
 	_left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_left_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -1463,6 +1633,7 @@ func _build() -> void:
 	mm_bar.add_child(_btn_supply)
 	mm_bar.add_child(_btn_post)
 	mm_bar.add_child(_make_chip_btn("×", "关闭战术地图", false, _set_pane_visible.bind("mini", false)))
+	col.add_child(HairPaint.new())
 	_mini = MinimapPaint.new()
 	(_mini as MinimapPaint).hud = self
 	# 正方形画布：原版 field_radar 也是 264×264（矩形雷达，不是菱形）
@@ -1509,9 +1680,7 @@ func _build() -> void:
 	# 实测常量：PAD=16 / PHOTO=(160,104) / PLAN=(64,30) / ROW_H=20 / CREW_H=18
 	#           STATUS_H=26 / STATS_Y=126 / STATS_Y_BARE=92 / CELL_PITCH=5.0
 	const CARD_W := 300.0
-	# 286 = 三指标行(224) + 第二行(244) + "另有N人"(260) + 底栏(276)。
-	# 原 268 时"另有N人"落在 y=255，正好压在 y=258 的底栏上。
-	const CARD_H := 286.0
+	const CARD_H := 308.0
 
 	_detail_wrap = VBoxContainer.new()
 	_detail_wrap.add_theme_constant_override("separation", 6)
@@ -1547,10 +1716,15 @@ func _build() -> void:
 	psp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	prow.add_child(psp)
 	_ctrl_sw = ColorRect.new()
-	_ctrl_sw.color = Color(0.10, 0.11, 0.13, 0.85)
-	_ctrl_sw.custom_minimum_size = Vector2(24, 13)
+	_ctrl_sw.color = Color(0.024, 0.027, 0.031, 0.65)
+	_ctrl_sw.custom_minimum_size = Vector2(20, 12)
 	_ctrl_sw.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	prow.add_child(_ctrl_sw)
+	_view_btn = _make_chip_btn("视角", "切换原版第一人称 / 越肩第三人称跟随视角 (V)", false, _cycle_unit_view)
+	prow.add_child(_view_btn)
+	_scope_btn = _make_chip_btn("瞄具", "切入狙击小组热成像瞄准镜视角 (T)", false, _toggle_scope_view)
+	_scope_btn.visible = false
+	prow.add_child(_scope_btn)
 	_pin_btn = _make_chip_btn("常驻", "锁定卡片不被误点地面关掉", false, _on_pin_press)
 	prow.add_child(_pin_btn)
 	_close_btn = _make_chip_btn("×", "关闭选中详情卡 (Esc)", false, _on_close_press)
@@ -1592,11 +1766,28 @@ func _build() -> void:
 	aw_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	aw_bar.add_child(aw_lbl)
 	aw_bar.add_child(_make_chip_btn("×", "关闭载具武器栏", false, _close_ammo_panel))
+	aw_col.add_child(HairPaint.new())
 	_ammo_paint = AmmoPaint.new()
 	(_ammo_paint as AmmoPaint).hud = self
 	_ammo_paint.custom_minimum_size = Vector2(COL_W - 18.0, 78)
 	_ammo_paint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	aw_col.add_child(_ammo_paint)
+
+	if ResourceLoader.exists("res://Defilade-spectator/hud_radio.gd"):
+		var rsc := load("res://Defilade-spectator/hud_radio.gd") as Script
+		if rsc != null and rsc.can_instantiate():
+			var rm: Variant = rsc.new()
+			if rm is RefCounted:
+				_radio_mod = rm as RefCounted
+				_radio_wrap = _radio_mod.call("build_ui", self, _root, HairPaint) as PanelContainer
+
+	if ResourceLoader.exists("res://Defilade-spectator/hud_orders_panel.gd"):
+		var osc := load("res://Defilade-spectator/hud_orders_panel.gd") as Script
+		if osc != null and osc.can_instantiate():
+			var om: Variant = osc.new()
+			if om is RefCounted:
+				_orders_mod = om as RefCounted
+				_orders_wrap = _orders_mod.call("build_ui", self, _root, HairPaint) as PanelContainer
 
 	# 局末战报卡（半屏居中，最后创建保证压在最上层）
 	_summary = _panel(16.0, 12.0, 560.0, ST_HOT)
@@ -1659,6 +1850,19 @@ func _build() -> void:
 	_build_lineage_panel()
 	_build_pane_menu()
 	_load_panes()
+
+
+func _clamp_pane(c: Control, sz: Vector2) -> void:
+	if c == null or not is_instance_valid(c) or not c.visible or sz.x < 120.0 or sz.y < 120.0:
+		return
+	var cw := maxf(c.size.x, c.get_combined_minimum_size().x)
+	var ch := maxf(c.size.y, c.get_combined_minimum_size().y)
+	var vis_w := minf(cw, maxf(sz.x - 16.0, 40.0))
+	var vis_h := minf(ch, maxf(sz.y - 16.0, 32.0))
+	var nx := clampf(c.position.x, 4.0, maxf(sz.x - vis_w - 4.0, 4.0))
+	var ny := clampf(c.position.y, 4.0, maxf(sz.y - vis_h - 4.0, 4.0))
+	if absf(nx - c.position.x) > 0.5 or absf(ny - c.position.y) > 0.5:
+		c.position = Vector2(nx, ny)
 
 
 func _place(p: Control, key: String, pos: Vector2) -> void:
@@ -1862,6 +2066,25 @@ func _layout() -> void:
 		# 原生左下指令条与 Radio 按钮占着 y=824..884，默认放左下并让 _fit_left_height 给它留足上方空间
 		var ay := maxf(sz.y - maxf(aw.size.y, aw.get_combined_minimum_size().y) - 76.0, 44.0)
 		_place(_ammo_wrap, "ammo", Vector2(EDGE_M, ay))
+	if _radio_wrap != null and _radio_wrap.visible:
+		var rh := maxf(_radio_wrap.size.y, _radio_wrap.get_combined_minimum_size().y)
+		var rw := maxf(_radio_wrap.size.x, _radio_wrap.get_combined_minimum_size().x)
+		var rx_rad := clampf(EDGE_M + COL_W + 12.0, EDGE_M, maxf(sz.x - rw - EDGE_M, EDGE_M))
+		var ry_rad := maxf(sz.y - rh - 36.0, 44.0)
+		_place(_radio_wrap, "radio", Vector2(rx_rad, ry_rad))
+	if _orders_wrap != null and _orders_wrap.visible:
+		var oh := maxf(_orders_wrap.size.y, _orders_wrap.get_combined_minimum_size().y)
+		var ow := maxf(_orders_wrap.size.x, _orders_wrap.get_combined_minimum_size().x)
+		var base_ox := EDGE_M + COL_W + 12.0
+		if _radio_wrap != null and _radio_wrap.visible:
+			base_ox += maxf(_radio_wrap.size.x, _radio_wrap.get_combined_minimum_size().x) + 8.0
+		var ox := clampf(base_ox, EDGE_M, maxf(sz.x - ow - EDGE_M, EDGE_M))
+		var oy := maxf(sz.y - oh - 36.0, 44.0)
+		if base_ox + ow > sz.x - COL_W - EDGE_M * 2.0 and _radio_wrap != null and _radio_wrap.visible:
+			var rtop := maxf(sz.y - maxf(_radio_wrap.size.y, _radio_wrap.get_combined_minimum_size().y) - 36.0, 44.0)
+			ox = clampf(EDGE_M + COL_W + 12.0, EDGE_M, maxf(sz.x - ow - EDGE_M, EDGE_M))
+			oy = maxf(rtop - oh - 8.0, 44.0)
+		_place(_orders_wrap, "orders", Vector2(ox, oy))
 	_fit_left_height(sz)
 	if _detail_wrap != null and (_detail_wrap as Control).visible:
 		# 兜底：RichTextLabel 的最小尺寸是异步算的，渲染那一帧可能还没更新。
@@ -1877,6 +2100,14 @@ func _layout() -> void:
 		if not _pane_pinned.has("detail"):
 			wc.position = Vector2(
 				clampf(sz.x - dw - EDGE_M, 276.0, maxf(276.0, sz.x - dw - 12.0)), dy)
+	for pk in _pane_nodes.keys():
+		var pv: Variant = _pane_nodes[pk]
+		if pv == null or not is_instance_valid(pv as Object):
+			continue
+		var pc := pv as Control
+		if pc == _drag_pane:
+			continue
+		_clamp_pane(pc, sz)
 
 
 # ------------------------------------------------------------------ 数据采集
@@ -1951,6 +2182,13 @@ func _select_unit(u: Node) -> void:
 		_sel_pin = true
 	elif changed:
 		_veh_stats_open = false
+	if changed and not _free_cam and not _native_scope_active() and (u is Node3D):
+		var uv_now := _native_unit_view_mode()
+		if (uv_now == 1 or uv_now == 2) and _game != null and is_instance_valid(_game) and _game.has_method("cycle_unit_view"):
+			_game.call("cycle_unit_view", u as Node3D)
+			_tp_target_id = 0
+			_tp_has_pos = false
+			_tp_manual = false
 	_render_detail()
 	_render_ammo()
 	if _shown and _bub != null:
@@ -1963,6 +2201,8 @@ func _select_unit(u: Node) -> void:
 func _clear_sel(force: bool = false) -> void:
 	if not force and _sel_pin:
 		return
+	_stop_native_unit_cam()
+	_close_native_scope()
 	_sel = null
 	_sel_name = ""
 	_sel_frozen = false
@@ -1999,23 +2239,24 @@ func _style_chip_btn(b: Button, on: bool, force_col: Color = Color(-1, 0, 0, 0))
 		return
 	b.set_meta("chip_st", state_tag)
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.24, 0.19, 0.09, 0.92) if on else Color(0.11, 0.13, 0.16, 0.85)
-	sb.border_color = Color(0.85, 0.65, 0.22, 0.85) if on else Color(0.32, 0.36, 0.42, 0.55)
+	sb.bg_color = Color(0.118, 0.090, 0.043, 0.78) if on else Color(0.024, 0.027, 0.031, 0.56)
+	sb.border_color = Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.86) if on else Color(1.0, 1.0, 1.0, 0.14)
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(3)
-	sb.content_margin_left = 4
-	sb.content_margin_right = 4
-	sb.content_margin_top = 1
-	sb.content_margin_bottom = 1
+	sb.set_corner_radius_all(4)
+	sb.corner_detail = 4
+	sb.content_margin_left = 5
+	sb.content_margin_right = 5
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
 	var sb_h := sb.duplicate() as StyleBoxFlat
-	sb_h.bg_color = sb.bg_color.lightened(0.14)
-	sb_h.border_color = sb.border_color.lightened(0.18)
+	sb_h.bg_color = Color(0.10, 0.106, 0.112, 0.72) if not on else sb.bg_color.lightened(0.12)
+	sb_h.border_color = Color(1.0, 1.0, 1.0, 0.42) if not on else sb.border_color.lightened(0.14)
 	var sb_p := sb.duplicate() as StyleBoxFlat
 	sb_p.bg_color = sb.bg_color.darkened(0.12)
 	b.add_theme_stylebox_override("normal", sb)
 	b.add_theme_stylebox_override("hover", sb_h)
 	b.add_theme_stylebox_override("pressed", sb_p)
-	var fcol := force_col if force_col.r >= 0.0 else (C_AMBER if on else C_DIM)
+	var fcol := force_col if force_col.r >= 0.0 else (C_GOLD if on else C_DIM)
 	b.add_theme_color_override("font_color", fcol)
 	b.add_theme_color_override("font_hover_color", fcol.lightened(0.15))
 	b.add_theme_color_override("font_pressed_color", fcol)
@@ -2066,8 +2307,10 @@ func _collect(n: Node, depth: int) -> void:
 		var nm := String(n.name)
 		if nm.begins_with("BLUE_"):
 			_blue.append(n)
+			_hook_ko_signals(n)
 		elif nm.begins_with("RED_"):
 			_red.append(n)
+			_hook_ko_signals(n)
 		return
 	if sp.ends_with("vehicles/vehicle.gd"):
 		_veh.append(n)
@@ -2365,6 +2608,10 @@ func _tick() -> void:
 	_tick_veh_talk()
 	_tick_dialogue()
 	_tick_bubbles()
+	if _radio_mod != null:
+		_radio_mod.call("tick", _chain(), _left_tab_eff())
+	if _orders_mod != null:
+		_orders_mod.call("tick", _chain(), _left_tab_eff())
 	_ui_acc += TICK
 	var ui_gap := 0.32
 	var n_all := _blue.size() + _red.size()
@@ -2395,35 +2642,59 @@ func _tick() -> void:
 	# 详情卡身体图改到 _process 跟随渲染帧
 
 
+func _resolve_hit_actor(raw: Variant) -> Node:
+	var cur: Variant = raw
+	for _hop in range(4):
+		if cur == null or not is_instance_valid(cur as Object):
+			return null
+		if _veh.has(cur) or _blue.has(cur) or _red.has(cur):
+			return cur as Node
+		var nxt: Variant = null
+		for key in ["shooter", "thrower", "operator"]:
+			var v_o: Variant = (cur as Object).get(key)
+			if v_o != null and is_instance_valid(v_o as Object) and v_o != cur:
+				nxt = v_o
+				break
+		if nxt == null:
+			break
+		cur = nxt
+	return null
+
+
 func _take_veh_killer(v: Node) -> Node:
-	# 找 2.5s 内开过火、朝向这台载具的最近敌方士兵。
-	# 不吃 _pending（那是步兵击倒的账本），也不猜武器枚举。
 	if not (v is Node3D):
 		return null
-	var vpos := (v as Node3D).global_position
 	var vteam := int(_num(v, "team", -1.0))
+	var by_node := _resolve_hit_actor(v.get("hit_by"))
+	if by_node != null and _ok(by_node) and by_node != v:
+		if vteam < 0 or int(_num(by_node, "team", -2.0)) != vteam:
+			return by_node
+	# 兜底：找 4.5s 内开过火的最近敌方士兵或作战载具（不用根朝向点积，炮塔/俯身都会偏）
+	var vpos := (v as Node3D).global_position
 	var best: Node = null
 	var bd := 1e9
-	for u in _all_units():
-		if not _ok(u) or not _is_live(u) or not (u is Node3D):
+	var cands: Array = []
+	cands.append_array(_all_units())
+	cands.append_array(_veh)
+	for u in cands:
+		if not _ok(u) or not (u is Node3D) or u == v:
+			continue
+		if _veh.has(u):
+			if _flag(u, "dressing") or _flag(u, "dead") or _num(u, "hp", 1.0) <= 0.0:
+				continue
+		elif not _is_live(u):
 			continue
 		if vteam >= 0 and int(_num(u, "team", -2.0)) == vteam:
 			continue
-		var nm := String(u.name)
-		if not _fired_at.has(nm) or _t - float(_fired_at[nm]) > 2.5:
+		var nm := String((u as Node).name)
+		if not _fired_at.has(nm) or _t - float(_fired_at[nm]) > 4.5:
 			continue
-		var up: Vector3 = (u as Node3D).global_position
-		var d := up.distance_squared_to(vpos)
-		if d > 65000.0:
+		var d := (u as Node3D).global_position.distance_squared_to(vpos)
+		if d > 250000.0:
 			continue
-		var to := vpos - up
-		if to.length() > 1.5:
-			var fwd := -(u as Node3D).global_transform.basis.z
-			if fwd.normalized().dot(to.normalized()) < 0.35:
-				continue
 		if d < bd:
 			bd = d
-			best = u
+			best = u as Node
 	return best
 
 
@@ -2583,13 +2854,93 @@ func _draw_spark(c: Control, r: Rect2, ba: PackedFloat32Array, bd: PackedFloat32
 
 # ---- 击杀事件配对：record.downs 增量 + 倒地变化 ----
 
-func _tick_kills() -> void:
-	# 1) 收集击倒数增量（士兵 + 载具开火时间）
+func _veh_raw_downs(v: Node) -> int:
+	var downs := int(_rec(v, "downs", 0.0))
+	for sl in _veh_crew_slots(v):
+		var sd := sl as Dictionary
+		var cn: Node = sd.get("node", null)
+		var rr: Variant = sd.get("rec", null)
+		var cd := 0
+		if cn != null and is_instance_valid(cn):
+			cd = int(_rec(cn, "downs", 0.0))
+		if rr != null:
+			cd = maxi(cd, int(_rec_read_num(rr, "downs", 0.0)))
+		downs += cd
+	return downs
+
+
+func _hook_ko_signals(u: Node) -> void:
+	if u == null or not is_instance_valid(u):
+		return
+	if u.has_signal("went_down") and not u.is_connected("went_down", _on_unit_went_down):
+		u.connect("went_down", _on_unit_went_down)
+	if u.has_signal("died") and not u.is_connected("died", _on_unit_died):
+		u.connect("died", _on_unit_died)
+
+
+func _on_unit_went_down(who: Node) -> void:
+	_record_ko_event(who, false)
+
+
+func _on_unit_died(who: Node) -> void:
+	_record_ko_event(who, true)
+
+
+func _collect_downs_deltas() -> void:
+	# 收集载具乘员与步兵的击倒数增量（实时信号触发与定时轮询共用）
 	for v_k in _veh:
 		if not _ok(v_k):
 			continue
-		var vnm := String((v_k as Node).name)
-		var vfa := _num(v_k as Node, "fired_at", -1.0)
+		var vn := v_k as Node
+		var vnm := String(vn.name)
+		if not _flag(vn, "dressing"):
+			var vds := _veh_raw_downs(vn)
+			var vlast := int(_last_downs.get(vnm, vds))
+			if vds > vlast:
+				_pending[vnm] = int(_pending.get(vnm, 0)) + (vds - vlast)
+			_last_downs[vnm] = vds
+	for u in _all_units():
+		if not _ok(u):
+			continue
+		var nm := String(u.name)
+		var d := int(_rec(u, "downs", 0.0))
+		var last: int = int(_last_downs.get(nm, d))
+		if d > last:
+			_pending[nm] = int(_pending.get(nm, 0)) + (d - last)
+		_last_downs[nm] = d
+
+
+func _record_ko_event(u: Node, is_death_sig: bool) -> void:
+	if not _ok(u) or _flag(u, "retired"):
+		return
+	var uid: int = u.get_instance_id()
+	if _ko_notified.has(uid):
+		return
+	_ko_notified[uid] = true
+	var nm := String(u.name)
+	if not _names.has(nm):
+		_name_for(u, _blue.size() + _red.size())
+	var old: Dictionary = _prev.get(nm, {})
+	old["ko"] = true
+	_prev[nm] = old
+	_collect_downs_deltas()
+	var only_dead := is_death_sig or (_flag(u, "dead") and not _flag(u, "downed"))
+	var killer := _take_killer(u)
+	if killer != null:
+		_push_feed(killer, u, "击杀" if only_dead else "击倒")
+	else:
+		_push_feed(null, u, "阵亡" if only_dead else "被击倒")
+
+
+func _tick_kills() -> void:
+	# 1) 收集击倒数增量（载具乘员击倒 + 士兵击倒 + 双方开火时间戳）
+	_collect_downs_deltas()
+	for v_k in _veh:
+		if not _ok(v_k):
+			continue
+		var vn := v_k as Node
+		var vnm := String(vn.name)
+		var vfa := _num(vn, "fired_at", -1.0)
 		if vfa > 0.0:
 			if not _fired_seen.has(vnm):
 				_fired_seen[vnm] = vfa
@@ -2601,11 +2952,6 @@ func _tick_kills() -> void:
 		if not _ok(u):
 			continue
 		var nm := String(u.name)
-		var d := int(_rec(u, "downs", 0.0))
-		var last: int = int(_last_downs.get(nm, d))
-		if d > last:
-			_pending[nm] = int(_pending.get(nm, 0)) + (d - last)
-		_last_downs[nm] = d
 		# 开火时间戳：用来判断"谁刚刚扣的扳机"，比单纯比距离准
 		var fms := _num(u, "fired_ms", -1.0)
 		if fms >= 0.0:
@@ -2615,36 +2961,91 @@ func _tick_kills() -> void:
 				_fired_at[nm] = _t
 				_fired_seen[nm] = fms
 				_heat_add(u, 1.0)
-	# 2) 新倒地的士兵 → 从 pending 里找最近的击杀者配对
+	# 2) 轮询兜底 + 救起清理：若士兵被救起则清除 _ko_notified，下次倒地仍可播报
 	for u in _all_units():
 		if not _ok(u):
 			continue
-		var nm := String(u.name)
-		var cur: bool = _flag(u, "downed") or _flag(u, "dead")
-		var old: Dictionary = _prev.get(nm, {"downed": cur})
-		var was: bool = bool(old.get("downed", cur))
-		if cur and not was:
-			var killer := _take_killer(u)
-			if killer != null:
-				_push_feed(killer, u, "击倒")
-			else:
-				_push_feed(null, u, "被击倒")
+		var un := u as Node
+		var uid: int = un.get_instance_id()
+		var nm := String(un.name)
+		var is_down := _flag(un, "downed")
+		var is_dead := _flag(un, "dead")
+		var cur := is_down or is_dead
+		if not cur:
+			_ko_notified.erase(uid)
+			continue
+		if _ko_notified.has(uid):
+			continue
+		var old: Dictionary = _prev.get(nm, {"ko": cur, "downed": is_down})
+		var was := bool(old.get("ko", old.get("downed", cur)))
+		if not was:
+			_record_ko_event(un, is_dead and not is_down)
 	# 3) 过期清理
 	for i in range(_feed_rows.size() - 1, -1, -1):
 		if _t - float(_feed_rows[i]["t"]) > FEED_LIFE:
 			_feed_rows.remove_at(i)
 
 
+func _eye_pos_of(u: Node) -> Vector3:
+	if u.has_method("eye_position"):
+		var ev: Variant = u.call("eye_position")
+		if ev is Vector3:
+			return ev as Vector3
+	if u is Node3D:
+		return (u as Node3D).global_position + Vector3(0.0, 1.45, 0.0)
+	return Vector3.ZERO
+
+
 func _take_killer(victim: Node) -> Node:
 	var best: Node = null
-	var bd := 1e9
-	var fallback: Node = null
-	var fb_d := 1e9
 	var vpos := Vector3.ZERO
 	if victim is Node3D:
 		vpos = (victim as Node3D).global_position
 	var vteam := int(_num(victim, "team", -1.0))
+	var dfrom_v: Variant = victim.get("downed_from")
+	var has_dfrom := dfrom_v is Vector3 and (dfrom_v as Vector3) != Vector3.INF and (dfrom_v as Vector3).length_squared() < 1e9
+	var dfrom := (dfrom_v as Vector3) if has_dfrom else Vector3.ZERO
+
+	# 1) 优先用原版 soldier.downed_from 精确眼位匹配 pending 中的枪手
 	var keys := _pending.keys()
+	if has_dfrom:
+		var exact_bd := 3.5
+		for k in keys:
+			if int(_pending[k]) <= 0:
+				continue
+			var ku := _find_unit(String(k))
+			if ku == null or not _ok(ku) or ku == victim or _veh.has(ku):
+				continue
+			if vteam >= 0 and int(_num(ku, "team", -2.0)) == vteam:
+				continue
+			var ed := _eye_pos_of(ku).distance_to(dfrom)
+			if ed < exact_bd:
+				exact_bd = ed
+				best = ku
+		if best != null:
+			var bn0 := String(best.name)
+			_pending[bn0] = int(_pending.get(bn0, 1)) - 1
+			_my_kills[bn0] = int(_my_kills.get(bn0, 0)) + 1
+			return best
+		# downs 尚未在同帧加到时，直接按 downed_from 找 2.2m 内敌兵
+		var dir_best: Node = null
+		var dir_bd := 2.2
+		for u in _all_units():
+			if not _ok(u) or u == victim:
+				continue
+			if vteam >= 0 and int(_num(u, "team", -2.0)) == vteam:
+				continue
+			var ed2 := _eye_pos_of(u).distance_to(dfrom)
+			if ed2 < dir_bd:
+				dir_bd = ed2
+				dir_best = u
+		if dir_best != null:
+			var dn := String(dir_best.name)
+			_my_kills[dn] = int(_my_kills.get(dn, 0)) + 1
+			return dir_best
+
+	# 2) 通用 pending 匹配（含载具火力、爆炸物、远距狙击；移除错误的 -basis.z 朝向过滤）
+	var best_score := 1e9
 	for k in keys:
 		if int(_pending[k]) <= 0:
 			continue
@@ -2654,29 +3055,23 @@ func _take_killer(victim: Node) -> Node:
 			continue
 		if vteam >= 0 and int(_num(ku, "team", -2.0)) == vteam:
 			continue
-		# 有开火记录时：超过 2.5 秒没开火的排除
-		if _fired_at.has(kk) and _t - float(_fired_at[kk]) > 2.5:
+		var has_fire := _fired_at.has(kk)
+		var age_fire := (_t - float(_fired_at[kk])) if has_fire else 999.0
+		if has_fire and age_fire > 6.5:
 			continue
 		var d := 0.0
-		var facing_ok := true
 		if ku is Node3D:
-			var kp: Vector3 = (ku as Node3D).global_position
-			d = kp.distance_to(vpos)
-			var to := vpos - kp
-			if to.length() > 1.5:
-				var fwd := -(ku as Node3D).global_transform.basis.z
-				if fwd.normalized().dot(to.normalized()) < 0.35:
-					facing_ok = false
-		if facing_ok:
-			if d < bd:
-				bd = d
-				best = ku
-		elif d < 55.0 and d < fb_d:
-			# 投弹/火箭或开火后立即转身的情况：留一个近距兜底
-			fb_d = d
-			fallback = ku
-	if best == null:
-		best = fallback
+			d = (ku as Node3D).global_position.distance_to(vpos)
+		if d > 900.0:
+			continue
+		if not has_fire and d > 180.0:
+			continue
+		var score := d + (0.0 if age_fire <= 4.5 else 180.0)
+		if _veh.has(ku) and not has_dfrom:
+			score -= 35.0
+		if score < best_score:
+			best_score = score
+			best = ku
 	if best != null:
 		var bn := String(best.name)
 		_pending[bn] = int(_pending.get(bn, 1)) - 1
@@ -3110,6 +3505,8 @@ func _shot_word(u: Node) -> String:
 func _push_feed(killer: Node, victim: Node, word: String) -> void:
 	var kn := "?"
 	var kid := ""
+	if not _veh.has(victim) and _ok(victim) and not _names.has(String(victim.name)):
+		_name_for(victim, _blue.size() + _red.size())
 	var vn := _veh_name(victim) if _veh.has(victim) else _cname(victim)
 	var vid := String(victim.name) if _ok(victim) else ""
 	var how := "未知"
@@ -3118,7 +3515,9 @@ func _push_feed(killer: Node, victim: Node, word: String) -> void:
 	if _red.has(victim) or int(_num(victim, "team", -1.0)) == 1:
 		vc = C_RED
 	if killer != null and _ok(killer):
-		kn = _cname(killer)
+		if not _veh.has(killer) and not _names.has(String(killer.name)):
+			_name_for(killer, _blue.size() + _red.size())
+		kn = _veh_name(killer) if _veh.has(killer) else _cname(killer)
 		kid = String(killer.name)
 		if _red.has(killer) or int(_num(killer, "team", -1.0)) == 1:
 			kc = C_RED
@@ -3455,6 +3854,8 @@ func _tick_veh_talk() -> void:
 						var kn := String(vk.name)
 						_my_hulls[kn] = int(_my_hulls.get(kn, 0)) + 1
 						_push_feed(vk, v, "击毁")
+					else:
+						_push_feed(null, v, "被击毁")
 			_veh_prev.erase(id)
 			continue
 		# 统一写完整快照：任何分支都不能把 tg/fd/era 状态写丢，否则会重复播报
@@ -3511,6 +3912,7 @@ func _tick_bubbles() -> void:
 		if not _ok(u):
 			continue
 		_prev[String(u.name)] = {
+			"ko": _flag(u, "downed") or _flag(u, "dead"),
 			"dead": not _is_live(u),
 			"downed": _flag(u, "downed"),
 			"mind": _mind(u),
@@ -3883,21 +4285,54 @@ func _render_top() -> void:
 	var fc_col := C_AMBER.to_html(false) if _free_cam else C_DIM.to_html(false)
 	var fc_word := "开" if _free_cam else "关"
 	var fc_txt := "   [url=freecam][color=#%s]3D视角:%s[/color][/url]" % [fc_col, fc_word]
+	var uv_mode := _native_unit_view_mode()
+	var sc_on := _native_scope_active()
+	var mv_txt := ""
+	if sc_on:
+		mv_txt = "   [url=scope][color=#%s]热成像[/color][/url]" % C_AMBER.to_html(false)
+	elif uv_mode == 1:
+		mv_txt = "   [url=unitview][color=#%s]第一人称[/color][/url]" % C_GOLD.to_html(false)
+	elif uv_mode == 2:
+		mv_txt = "   [url=unitview][color=#%s]第三人称[/color][/url]" % C_GOLD.to_html(false)
+	elif _sel != null and _ok(_sel):
+		mv_txt = "   [url=unitview][color=#%s]跟视[/color][/url]" % C_DIM.to_html(false)
+	var bleed_s := ""
+	var loss_s := ""
+	var cq_top := _conq_node()
+	if cq_top != null:
+		var bl_v: Variant = cq_top.get("bleed")
+		if (bl_v is Array or bl_v is PackedFloat32Array) and bl_v.size() >= 2:
+			var b0 := float(bl_v[0])
+			var b1 := float(bl_v[1])
+			var bs0 := "[color=#%s]-%.1f[/color]" % [C_WARN.to_html(false), b0] if b0 >= 0.05 else "[color=#%s]0[/color]" % C_MUTE.to_html(false)
+			var bs1 := "[color=#%s]-%.1f[/color]" % [C_WARN.to_html(false), b1] if b1 >= 0.05 else "[color=#%s]0[/color]" % C_MUTE.to_html(false)
+			if b0 >= 0.05 or b1 >= 0.05:
+				bleed_s = "  [color=#7e93a4]失血[/color] %s/%s" % [bs0, bs1]
+		var lo_v: Variant = cq_top.get("lost")
+		if lo_v is Array and (lo_v as Array).size() >= 2:
+			var la := lo_v as Array
+			if la[0] is Dictionary and la[1] is Dictionary:
+				var lm0 := int((la[0] as Dictionary).get("men", 0))
+				var lm1 := int((la[1] as Dictionary).get("men", 0))
+				var lh0 := int((la[0] as Dictionary).get("hulls", 0))
+				var lh1 := int((la[1] as Dictionary).get("hulls", 0))
+				if lm0 + lm1 > 0 or lh0 + lh1 > 0:
+					loss_s = "   [color=#4a5a68]·[/color]   [color=#7e93a4]战损[/color] %d:%d兵" % [lm0, lm1]
+					if lh0 + lh1 > 0:
+						loss_s += " %d:%d车" % [lh0, lh1]
 	if _spec_new_ver != "":
 		# 更新提示不占顶部中轴，挪到左上角角标（_upd_lbl）
 		if _upd_lbl != null and is_instance_valid(_upd_lbl):
 			_upd_lbl.text = "新版 %s · 请运行 检查Mod更新.cmd" % _spec_new_ver
 			_upd_lbl.visible = true
-	# 对称对抗排版：阵营名两侧夹比分，中间 VS，比原来的 ALPHA 64 · 92 BRAVO 更好读
-	# 刻意不用 ▊ 这类块状符号：字体缺字会变豆腐块，顶栏是最显眼的位置
-	# 量名只在非"胜利点"时才标：原生计分板已经显示票数，顶部再写一遍是重复信息
+	# 对称对抗排版：阵营名两侧夹比分，中间 VS，并接入原版失血/战损与多视角状态
 	var pre := ""
 	if word != "" and word != "胜利点":
 		pre = "[color=#7e93a4]%s[/color] " % word
-	var top_txt := "%s[color=#%s][b]蓝方[/b][/color] [font_size=13][b]%d[/b][/font_size]   [color=#4a5a68]VS[/color]   [font_size=13][b]%d[/b][/font_size] [color=#%s][b]红方[/b][/color]   [color=#4a5a68]·[/color]   [color=#7e93a4]击倒[/color] %d:%d   [color=#4a5a68]·[/color]   [color=#%s]士气 %.0f[/color] [color=#3f4f5c]/[/color] [color=#%s]%.0f[/color]%s%s%s%s" % [
-		pre, C_BLUE.to_html(false), sa, sd, C_RED.to_html(false),
+	var top_txt := "%s[color=#%s][b]蓝方[/b][/color] [font_size=13][b]%d[/b][/font_size]   [color=#4a5a68]VS[/color]   [font_size=13][b]%d[/b][/font_size] [color=#%s][b]红方[/b][/color]%s%s   [color=#4a5a68]·[/color]   [color=#7e93a4]击倒[/color] %d:%d   [color=#4a5a68]·[/color]   [color=#%s]士气 %.0f[/color] [color=#3f4f5c]/[/color] [color=#%s]%.0f[/color]%s%s%s%s%s" % [
+		pre, C_BLUE.to_html(false), sa, sd, C_RED.to_html(false), bleed_s, loss_s,
 		_team_downs(_blue), _team_downs(_red),
-		_mood_col(ma).to_html(false), ma, _mood_col(md).to_html(false), md, sp_txt, ol_txt, cm_txt, fc_txt
+		_mood_col(ma).to_html(false), ma, _mood_col(md).to_html(false), md, sp_txt, ol_txt, cm_txt, fc_txt, mv_txt
 	]
 	if top_txt != _top_bb_prev:
 		_top_bb_prev = top_txt
@@ -4721,8 +5156,14 @@ func _team_block(title: String, col: Color, arr: Array) -> String:
 				var pnm := _cname(pon)
 				if pnm.length() > 6:
 					pnm = pnm.substr(0, 6)
-				cmd_bits.append("[url=%s][color=#d9a638]★%d排[/color][color=#8fa6b8]%s[/color][/url]" % [
-					String(pon.name), int(pk) + 1, pnm
+				var ptac_s := ""
+				var ch_pl: Variant = _chain()
+				if ch_pl != null and is_instance_valid(ch_pl as Object) and (ch_pl as Object).has_method("platoon_tactical_label"):
+					var tlbl := String((ch_pl as Object).call("platoon_tactical_label", tm_idx, int(pk)))
+					if tlbl != "" and tlbl != "待命":
+						ptac_s = "[color=#f2c759][%s][/color]" % tlbl
+				cmd_bits.append("[url=%s][color=#d9a638]★%d排[/color][color=#8fa6b8]%s[/color]%s[/url]" % [
+					String(pon.name), int(pk) + 1, pnm, ptac_s
 				])
 		if not cmd_bits.is_empty():
 			s += " ".join(cmd_bits) + "\n"
@@ -5255,7 +5696,7 @@ func _render_feed() -> void:
 	else:
 		for r in _feed_rows:
 			var age: float = _t - float(r["t"])
-			var fade := clampf((FEED_LIFE - age) / 2.0, 0.0, 1.0)
+			var fade := clampf((FEED_LIFE - age) / 8.0, 0.0, 1.0)
 			var vc: Color = r["vc"]
 			var how := String(r.get("how", ""))
 			if String(r.get("kind", "kill")) == "leader":
@@ -5299,7 +5740,7 @@ func _render_feed() -> void:
 				var v_str2 := "[color=#%s]%s[/color]" % [_dark(vc, fade), String(r["v"])]
 				if vid2 != "":
 					v_str2 = "[url=%s]%s[/url]" % [vid2, v_str2]
-				s += "%s [color=#6b7d8d]被击倒[/color]\n" % v_str2
+				s += "%s [color=#6b7d8d]%s[/color]\n" % [v_str2, String(r.get("w", "被击倒"))]
 	if s != _feed_bb_prev:
 		_feed_bb_prev = s
 		_feed_lbl.text = s
@@ -5320,13 +5761,13 @@ func _render_detail() -> void:
 		return
 	var is_veh_sel := (_sel_frozen and bool(_last_vm.get("veh", false))) or (_sel != null and _ok(_sel) and _veh.has(_sel))
 	if _card != null:
-		var target_h := 286.0
-		if is_veh_sel:
-			if _sel_frozen:
-				target_h = float(_last_vm.get("card_h", 344.0))
-			else:
-				var vm_now := _card_vm()
-				target_h = float(vm_now.get("card_h", 344.0))
+		var def_h := 344.0 if is_veh_sel else 296.0
+		var target_h := def_h
+		if _sel_frozen:
+			target_h = float(_last_vm.get("card_h", def_h))
+		else:
+			var vm_now := _card_vm()
+			target_h = float(vm_now.get("card_h", def_h))
 		if absf(_card.custom_minimum_size.y - target_h) > 0.5:
 			_card.custom_minimum_size = Vector2(HC_W, target_h)
 	if _sel_frozen or (_sel != null and not is_instance_valid(_sel)):
@@ -5347,6 +5788,10 @@ func _render_detail() -> void:
 		if _pin_btn != null:
 			_pin_btn.text = "常驻" if _sel_pin else "锁定"
 			_style_chip_btn(_pin_btn, _sel_pin)
+		if _view_btn != null:
+			_view_btn.visible = false
+		if _scope_btn != null:
+			_scope_btn.visible = false
 		if _card != null:
 			_card.queue_redraw()
 		(_detail_wrap as Control).update_minimum_size()
@@ -5383,6 +5828,17 @@ func _render_detail() -> void:
 	if _pin_btn != null:
 		_pin_btn.text = "常驻" if _sel_pin else "锁定"
 		_style_chip_btn(_pin_btn, _sel_pin)
+	if _view_btn != null:
+		_view_btn.visible = true
+		var uv_m := _native_unit_view_mode()
+		_view_btn.text = "第一视角" if uv_m == 1 else ("第三视角" if uv_m == 2 else "视角")
+		_style_chip_btn(_view_btn, uv_m != 0)
+	if _scope_btn != null:
+		var has_sc := _target_recon_team(_sel) != null
+		var sc_on_d := _native_scope_active()
+		_scope_btn.visible = has_sc or sc_on_d
+		_scope_btn.text = "退出瞄具" if sc_on_d else "热成像"
+		_style_chip_btn(_scope_btn, sc_on_d)
 	if _card != null:
 		_card.queue_redraw()
 	(_detail_wrap as Control).update_minimum_size()
@@ -5707,6 +6163,11 @@ func _card_vm() -> Dictionary:
 		vm["crew"] = []
 		if is_v:
 			_veh_fill_vm(u, vm)
+			var vsr_d := _service_record_vm(u)
+			vm["temp"] = String(vsr_d.get("temp", ""))
+			vm["merit"] = String(vsr_d.get("merit", ""))
+			vm["deed"] = String(vsr_d.get("deed", ""))
+			vm["prog"] = float(vsr_d.get("prog", -1.0))
 		else:
 			var vseat := _soldier_veh_seat(u)
 			vm["cat"] = ("%s · %s" % [_role_of(u), vseat]) if vseat != "" else _role_of(u)
@@ -5756,6 +6217,17 @@ func _card_vm() -> Dictionary:
 			var rng_s := _unit_attack_range(u)
 			vm["wrange"] = float(rng_s.get("range", 0.0))
 			vm["wrange_exact"] = bool(rng_s.get("exact", false))
+			var sr_d := _service_record_vm(u)
+			vm["temp"] = String(sr_d.get("temp", ""))
+			vm["merit"] = String(sr_d.get("merit", ""))
+			vm["deed"] = String(sr_d.get("deed", ""))
+			vm["prog"] = float(sr_d.get("prog", -1.0))
+			var extra_h := 0.0
+			if String(vm["temp"]) != "" or String(vm["merit"]) != "":
+				extra_h += 18.0
+			if String(vm["deed"]) != "":
+				extra_h += 15.0
+			vm["card_h"] = clampf(290.0 + extra_h, 290.0, 326.0)
 		_last_vm = vm
 		return vm
 	if _last_vm.is_empty():
@@ -6597,9 +7069,15 @@ func _draw_card(c: Control) -> void:
 	var is_v := bool(vm["veh"])
 	var fresh := not bool(vm.get("stale", false))
 	var team_col: Color = C_RED if bool(vm.get("red", false)) else C_BLUE
-	var H := maxf(c.size.y, 286.0)
-	var card_rim_a := 0.56 if fresh else 0.24
-	c.draw_rect(Rect2(0.5, 0.5, W - 1.0, H - 1.0), Color(team_col.r, team_col.g, team_col.b, card_rim_a), false, 1.2)
+	var H := maxf(c.size.y, float(vm.get("card_h", 290.0)))
+	# 原版 HudLook.pane 顶边微光高亮 + 渐隐轮廓
+	c.draw_rect(Rect2(0.5, 0.5, W - 1.0, H - 1.0), Color(team_col.r, team_col.g, team_col.b, 0.36 if fresh else 0.18), false, 1.0)
+	c.draw_polyline_colors(
+		PackedVector2Array([Vector2(6.0, 1.0), Vector2(W - 6.0, 1.0)]),
+		PackedColorArray([Color(1.0, 1.0, 1.0, 0.36), Color(1.0, 1.0, 1.0, 0.08)]), 1.0)
+	c.draw_polyline_colors(
+		PackedVector2Array([Vector2(1.0, 6.0), Vector2(1.0, H - 6.0)]),
+		PackedColorArray([Color(1.0, 1.0, 1.0, 0.28), Color(1.0, 1.0, 1.0, 0.05)]), 1.0)
 
 	# ---------- ① 标题区（左）+ 照片区（右） ----------
 	c.draw_rect(Rect2(PAD, 18.0, 2.5, 52.0), Color(team_col.r, team_col.g, team_col.b, 0.85))
@@ -6664,11 +7142,11 @@ func _draw_card(c: Control) -> void:
 		_tx(c, f, pr.position + Vector2(pr.size.x * 0.5 - 14.0, pr.size.y * 0.5 + 4.0), "无图像", 10, faint)
 
 	# ---------- ② 军衔轴 ----------
-	c.draw_line(Vector2(PAD, 120.0), Vector2(W - PAD, 120.0), hair, 1.0)
-	_draw_ladder(c, f, PAD, 132.0, W - PAD * 2.0, int(vm.get("grade", 0)))
+	_draw_card_hair(c, PAD, W - PAD, 120.0)
+	_draw_ladder(c, f, PAD, 132.0, W - PAD * 2.0, int(vm.get("grade", 0)), float(vm.get("prog", -1.0)))
 
 	# ---------- ③ 三联大数字 + 平面图 ----------
-	c.draw_line(Vector2(PAD, 156.0), Vector2(W - PAD, 156.0), hair, 1.0)
+	_draw_card_hair(c, PAD, W - PAD, 156.0)
 	var xs := PAD
 	for k in 3:
 		var rawv := int(vm["n%d" % (k + 1)])
@@ -6696,7 +7174,7 @@ func _draw_card(c: Control) -> void:
 		_tx(c, f, Vector2(pl.position.x + (pl.size.x - pl_w) * 0.5, pl.end.y + 11.0), pl_txt, 10, pl_col)
 
 	# ---------- ④ 状态区：生命值 / 士气 / 压制（士兵）· 武器+车组+属性（载具） ----------
-	c.draw_line(Vector2(PAD, 208.0), Vector2(W - PAD, 208.0), hair, 1.0)
+	_draw_card_hair(c, PAD, W - PAD, 208.0)
 	var y1 := 224.0
 	var y2 := 244.0
 	if is_v:
@@ -6901,9 +7379,32 @@ func _draw_card(c: Control) -> void:
 			var pw := _tx_w(f, p_str, 9)
 			_tx(c, f, Vector2(W - PAD - pw, y2), p_str, 9, C_STEEL if duty_t != "" else faint)
 		var swr := int(round(float(vm.get("wrange", 0.0))))
+		var sy_next := 260.0
 		if swr > 2:
 			var swr_txt := "攻击射程 %dm" % swr if bool(vm.get("wrange_exact", false)) else "攻击射程 约%dm" % swr
-			_tx(c, f, Vector2(PAD, 260.0), swr_txt, 9, C_AMBER)
+			_tx(c, f, Vector2(PAD, sy_next), swr_txt, 9, C_AMBER)
+		var temp_s := String(vm.get("temp", ""))
+		var merit_s := String(vm.get("merit", ""))
+		var deed_s := String(vm.get("deed", ""))
+		if temp_s != "" or merit_s != "":
+			var ry_sr := 276.0 if swr > 2 else 260.0
+			_draw_card_hair(c, PAD, W - PAD, ry_sr - 11.0)
+			if temp_s != "":
+				_tx(c, f, Vector2(PAD, ry_sr), temp_s, 9, C_GOLD)
+			if merit_s != "":
+				var mw := _tx_w(f, merit_s, 9)
+				_tx(c, f, Vector2(W - PAD - mw, ry_sr), merit_s, 9, dim)
+			if deed_s != "" and ry_sr + 15.0 < H - 20.0:
+				var deed_fit := deed_s
+				while deed_fit.length() > 6 and _tx_w(f, "★ " + deed_fit, 9) > W - PAD * 2.0:
+					deed_fit = deed_fit.substr(0, deed_fit.length() - 2) + "…"
+				_tx(c, f, Vector2(PAD, ry_sr + 14.0), "★ " + deed_fit, 9, Color(0.86, 0.88, 0.90, 0.88))
+		elif deed_s != "":
+			var ry_d2 := 276.0 if swr > 2 else 260.0
+			var deed_fit2 := deed_s
+			while deed_fit2.length() > 6 and _tx_w(f, "★ " + deed_fit2, 9) > W - PAD * 2.0:
+				deed_fit2 = deed_fit2.substr(0, deed_fit2.length() - 2) + "…"
+			_tx(c, f, Vector2(PAD, ry_d2), "★ " + deed_fit2, 9, Color(0.86, 0.88, 0.90, 0.88))
 
 	# ---------- ⑤ 底栏 ----------
 	var stc: Color = vm.get("stc", C_STEEL)
@@ -6966,17 +7467,83 @@ func _draw_chevrons(c: Control, pos: Vector2, count: int, col: Color) -> void:
 		]), col, 1.3, true)
 
 
-func _draw_ladder(c: Control, f: Font, x0: float, cy: float, w: float, g: int) -> void:
-	# 原版军衔轴：一条发丝横线（已晋升段亮琥珀）+ 菱形节点（当前琥珀高亮、已过琥珀小点、未到空心）
+func _draw_card_hair(c: Control, x0: float, x1: float, y: float) -> void:
+	var m0 := lerpf(x0, x1, 0.09)
+	var m1 := lerpf(x0, x1, 0.91)
+	var k := Color(1.0, 1.0, 1.0, 0.16)
+	var z := Color(1.0, 1.0, 1.0, 0.0)
+	c.draw_polyline_colors(
+		PackedVector2Array([Vector2(x0, y), Vector2(m0, y), Vector2(m1, y), Vector2(x1, y)]),
+		PackedColorArray([z, k, k, z]), 1.0)
+
+
+func _service_record_vm(u: Node) -> Dictionary:
+	var out := {"temp": "", "merit": "", "deed": "", "prog": -1.0}
+	if not _ok(u):
+		return out
+	var rec: Object = _rec_obj(u)
+	if rec == null and _veh.has(u):
+		for sl in _veh_crew_slots(u):
+			var sd := sl as Dictionary
+			var rr: Variant = sd.get("rec", null)
+			if rr is Object and is_instance_valid(rr as Object):
+				rec = rr as Object
+				break
+			var cn: Variant = sd.get("node", null)
+			if cn is Node and is_instance_valid(cn as Object):
+				rec = _rec_obj(cn as Node)
+				if rec != null:
+					break
+	if rec == null or not is_instance_valid(rec):
+		return out
+	if rec.has_method("temperament"):
+		var raw_t := String(rec.call("temperament"))
+		const TEMP_ZH := {
+			"HOTHEAD": "暴躁", "CAUTIOUS": "谨慎", "STEADY": "沉稳",
+			"JUMPY": "敏锐紧张", "PATIENT": "耐心", "RESTLESS": "急躁",
+			"DELIBERATE": "深思熟虑", "QUICK": "迅捷", "LEVEL-HEADED": "冷静",
+		}
+		var zh_t := String(TEMP_ZH.get(raw_t, raw_t))
+		if zh_t != "":
+			out["temp"] = "性格·%s" % zh_t
+	if rec.has_method("progress"):
+		var pv: Variant = rec.call("progress")
+		if typeof(pv) == TYPE_FLOAT or typeof(pv) == TYPE_INT:
+			out["prog"] = clampf(float(pv), 0.0, 1.0)
+	var rv := int(_rec_read_num(rec, "revives", 0.0))
+	var cp := int(_rec_read_num(rec, "captures", 0.0))
+	var es := int(_rec_read_num(rec, "escapes", 0.0))
+	var mp := PackedStringArray()
+	if rv > 0:
+		mp.append("救%d" % rv)
+	if cp > 0:
+		mp.append("俘/占%d" % cp)
+	if es > 0:
+		mp.append("脱险%d" % es)
+	if not mp.is_empty():
+		out["merit"] = "战功 " + " · ".join(mp)
+	var dv: Variant = rec.get("deeds")
+	if dv is Array and not (dv as Array).is_empty():
+		var last_d: Variant = (dv as Array).back()
+		if last_d is Array and (last_d as Array).size() >= 2:
+			out["deed"] = String((last_d as Array)[1]).strip_edges()
+	return out
+
+
+func _draw_ladder(c: Control, f: Font, x0: float, cy: float, w: float, g: int, prog: float = -1.0) -> void:
+	# 原版军衔轴：一条发丝横线（已晋升段 + 实测晋升进度段亮琥珀）+ 菱形节点
 	var n := RANKS.size()
 	var span := 5
 	var lo := clampi(g - 2, 0, maxi(n - span, 0))
 	var cnt := mini(n - lo, span)
 	var step := w / float(maxi(cnt - 1, 1))
-	c.draw_line(Vector2(x0, cy), Vector2(x0 + w, cy), Color(0.42, 0.45, 0.48, 0.45), 1.0)
+	c.draw_line(Vector2(x0, cy), Vector2(x0 + w, cy), Color(1.0, 1.0, 1.0, 0.16), 1.0)
 	var active_i := clampi(g - lo, 0, maxi(cnt - 1, 0))
-	if active_i > 0:
-		c.draw_line(Vector2(x0, cy), Vector2(x0 + step * float(active_i), cy), Color(C_AMBER.r, C_AMBER.g, C_AMBER.b, 0.72), 1.1)
+	var lit_w := step * float(active_i)
+	if prog > 0.01 and active_i < cnt - 1:
+		lit_w += step * clampf(prog, 0.0, 1.0) * 0.85
+	if lit_w > 0.5:
+		c.draw_line(Vector2(x0, cy), Vector2(x0 + lit_w, cy), Color(C_GOLD.r, C_GOLD.g, C_GOLD.b, 0.82), 1.2)
 	var dim2 := Color(0.55, 0.58, 0.62, 0.92)
 	for i in cnt:
 		var gi := lo + i
@@ -7164,6 +7731,331 @@ func _stop_follow() -> void:
 	_render_detail()
 
 
+func _native_unit_view_mode() -> int:
+	if _game == null or not is_instance_valid(_game) or not _game.has_method("unit_view_mode"):
+		return 0
+	return int(_game.call("unit_view_mode"))
+
+
+func _native_scope_active() -> bool:
+	if _game == null or not is_instance_valid(_game) or not _game.has_method("scope_view_active"):
+		return false
+	return bool(_game.call("scope_view_active"))
+
+
+func _stop_native_unit_cam() -> void:
+	_end_tp_look_drag()
+	_tp_target_id = 0
+	_tp_has_pos = false
+	_tp_manual = false
+	if _game == null or not is_instance_valid(_game):
+		return
+	var uc: Variant = _game.get("_unit_cam")
+	if uc is Object and is_instance_valid(uc as Object) and (uc as Object).has_method("stop"):
+		(uc as Object).call("stop")
+
+
+func _resolve_cls_script(cls_name: String, fallbacks: Array) -> Script:
+	for e in ProjectSettings.get_global_class_list():
+		if e is Dictionary and String((e as Dictionary).get("class", "")) == cls_name:
+			var cp := String((e as Dictionary).get("path", ""))
+			if cp != "" and ResourceLoader.exists(cp):
+				var sc0 := load(cp) as Script
+				if sc0 != null:
+					return sc0
+	for fp in fallbacks:
+		var ps := String(fp)
+		if ResourceLoader.exists(ps):
+			var sc1 := load(ps) as Script
+			if sc1 != null:
+				return sc1
+	return null
+
+
+func _close_native_scope() -> void:
+	if _game == null or not is_instance_valid(_game):
+		return
+	if _scope_view_cls == null:
+		_scope_view_cls = _resolve_cls_script("ScopeView", [
+			"res://scripts/weapons/scope_view.gd",
+			"res://scripts/ui/scope_view.gd",
+		])
+	var sv_node := _game.get_node_or_null("ScopeView")
+	if sv_node != null and is_instance_valid(sv_node) and sv_node.has_method("close"):
+		sv_node.call("close")
+
+
+func _target_recon_team(u: Variant) -> Variant:
+	if not _ok(u):
+		return null
+	var rt: Variant = (u as Object).get("recon_team")
+	if rt == null or not is_instance_valid(rt as Object):
+		return null
+	var rto := rt as Object
+	if rto.has_method("can_scope") and not bool(rto.call("can_scope")):
+		return null
+	return rt
+
+
+func _cycle_unit_view() -> bool:
+	if _game == null or not is_instance_valid(_game) or not _game.has_method("cycle_unit_view"):
+		return false
+	var tgt: Node = _sel
+	if (tgt == null or not _ok(tgt)) and _native_unit_view_mode() != 0:
+		_stop_native_unit_cam()
+		_render_detail()
+		_render_top()
+		return true
+	if tgt == null or not _ok(tgt) or not (tgt is Node3D):
+		return false
+	if _free_cam:
+		_set_free_cam(false)
+	_close_native_scope()
+	_cam_follow = null
+	_cam_pull = false
+	_cam_hold = -1.0
+	_tp_target_id = 0
+	_tp_has_pos = false
+	_tp_manual = false
+	_end_tp_look_drag()
+	_game.call("cycle_unit_view", tgt as Node3D)
+	_render_detail()
+	_render_top()
+	if _hint != null:
+		_hint.text = _hint_text()
+	return true
+
+
+func _tp_apply_look(rel: Vector2) -> void:
+	var sens := 0.0042
+	_tp_yaw -= rel.x * sens
+	_tp_pitch = clampf(_tp_pitch - rel.y * sens, deg_to_rad(-72.0), deg_to_rad(36.0))
+	_tp_manual = true
+
+
+func _tp_step_dist(delta_d: float) -> void:
+	var is_v := _sel != null and _veh_set.has(_sel)
+	var lo := 4.0 if is_v else 1.85
+	var hi := 22.0 if is_v else 10.5
+	_tp_dist = clampf(_tp_dist + delta_d, lo, hi)
+
+
+func _end_tp_look_drag() -> void:
+	_tp_look_drag = false
+	_tp_look_btn = 0
+	_tp_drag_moved = 0.0
+
+
+func _unit_tp_forward(tgt: Node3D) -> Vector3:
+	if tgt == null or not is_instance_valid(tgt):
+		return Vector3.FORWARD
+	var is_v := _veh_set.has(tgt)
+	if not is_v:
+		var br: Variant = tgt.get("brain")
+		if br is Object and is_instance_valid(br as Object) and (br as Object).has_method("has_target") and bool((br as Object).call("has_target")):
+			if (br as Object).has_method("target_point"):
+				var tp_v: Variant = (br as Object).call("target_point")
+				if tp_v is Vector3:
+					var eye_v := tgt.global_position + Vector3(0.0, 1.4, 0.0)
+					if tgt.has_method("eye_position"):
+						var ev: Variant = tgt.call("eye_position")
+						if ev is Vector3:
+							eye_v = ev as Vector3
+					var aim_d := (tp_v as Vector3) - eye_v
+					aim_d.y = 0.0
+					if aim_d.length_squared() > 0.01:
+						return aim_d.normalized()
+		var df: Variant = tgt.get("desired_facing")
+		if df is Vector3:
+			var dfv := df as Vector3
+			dfv.y = 0.0
+			if dfv.length_squared() > 0.01:
+				return dfv.normalized()
+	else:
+		if tgt.has_method("view_eye") and tgt.has_method("view_look"):
+			var ve: Variant = tgt.call("view_eye")
+			var vl: Variant = tgt.call("view_look")
+			if ve is Vector3 and vl is Vector3:
+				var vd := (vl as Vector3) - (ve as Vector3)
+				vd.y = 0.0
+				if vd.length_squared() > 0.01:
+					return vd.normalized()
+	var bf := -tgt.global_transform.basis.z
+	bf.y = 0.0
+	if bf.length_squared() < 0.001:
+		return Vector3.FORWARD
+	return bf.normalized()
+
+
+func _safe_tp_cam_pos(tgt: Node3D, pivot: Vector3, desired: Vector3, min_gnd: float) -> Vector3:
+	var out_pos := desired
+	var w3 := tgt.get_world_3d()
+	var space: PhysicsDirectSpaceState3D = w3.direct_space_state if w3 != null else null
+	if space == null:
+		if min_gnd > -100.0:
+			out_pos.y = maxf(out_pos.y, tgt.global_position.y + min_gnd)
+		return out_pos
+	var excl: Array[RID] = []
+	if tgt is CollisionObject3D:
+		excl.append((tgt as CollisionObject3D).get_rid())
+	for ch_n in tgt.get_children():
+		if ch_n is CollisionObject3D:
+			excl.append((ch_n as CollisionObject3D).get_rid())
+	if pivot.distance_squared_to(out_pos) > 0.04:
+		var q_wall := PhysicsRayQueryParameters3D.create(pivot, out_pos)
+		q_wall.collide_with_areas = false
+		if not excl.is_empty():
+			q_wall.exclude = excl
+		var hit_wall := space.intersect_ray(q_wall)
+		if not hit_wall.is_empty():
+			var hpos := Vector3(hit_wall["position"])
+			var back_dir := pivot - out_pos
+			if back_dir.length() > 0.01:
+				out_pos = hpos + back_dir.normalized() * 0.35
+	if min_gnd > -100.0:
+		var ray_top_y := maxf(out_pos.y + 1.8, pivot.y + 2.0)
+		var q_gnd := PhysicsRayQueryParameters3D.create(
+			Vector3(out_pos.x, ray_top_y, out_pos.z),
+			Vector3(out_pos.x, minf(out_pos.y, tgt.global_position.y) - 6.0, out_pos.z)
+		)
+		q_gnd.collide_with_areas = false
+		if not excl.is_empty():
+			q_gnd.exclude = excl
+		var hit_gnd := space.intersect_ray(q_gnd)
+		if not hit_gnd.is_empty():
+			out_pos.y = maxf(out_pos.y, Vector3(hit_gnd["position"]).y + min_gnd)
+		else:
+			out_pos.y = maxf(out_pos.y, tgt.global_position.y + min_gnd)
+	return out_pos
+
+
+func _post_unit_cam_tick(delta: float) -> void:
+	if _game == null or not is_instance_valid(_game) or _free_cam or _native_scope_active():
+		if _tp_last_mode == 2:
+			_tp_last_mode = 0
+			_tp_target_id = 0
+			_tp_has_pos = false
+			_tp_manual = false
+			_end_tp_look_drag()
+			if _hint != null:
+				_hint.text = _hint_text()
+		return
+	var uv_mode := _native_unit_view_mode()
+	if uv_mode != 2:
+		if _tp_last_mode == 2:
+			_tp_last_mode = uv_mode
+			_tp_target_id = 0
+			_tp_has_pos = false
+			_tp_manual = false
+			_end_tp_look_drag()
+			_render_detail()
+			_render_top()
+			if _hint != null:
+				_hint.text = _hint_text()
+		else:
+			_tp_last_mode = uv_mode
+		return
+	var uc: Variant = _game.get("_unit_cam")
+	if not (uc is Object) or not is_instance_valid(uc as Object):
+		return
+	var cam_v: Variant = (uc as Object).call("camera") if (uc as Object).has_method("camera") else null
+	if not (cam_v is Camera3D) or not is_instance_valid(cam_v as Object):
+		return
+	var cam := cam_v as Camera3D
+	var tgt_v: Variant = (uc as Object).get("_target")
+	var tgt: Node3D = tgt_v as Node3D if (tgt_v is Node3D and is_instance_valid(tgt_v as Object)) else (_sel as Node3D if _sel is Node3D and _ok(_sel) else null)
+	if tgt == null or not is_instance_valid(tgt):
+		return
+	var ts := Engine.time_scale
+	var rdt := delta / ts if ts > 0.01 else delta
+	rdt = clampf(rdt, 0.0, 0.1)
+	var uid := tgt.get_instance_id()
+	var is_v := _veh_set.has(tgt)
+	var is_heli := is_v and _veh_kind_of(tgt) == "heli"
+	if _tp_last_mode != 2 or _tp_target_id != uid:
+		_tp_last_mode = 2
+		_tp_target_id = uid
+		_tp_manual = false
+		_tp_has_pos = false
+		var f0 := _unit_tp_forward(tgt)
+		_tp_yaw = atan2(-f0.x, -f0.z)
+		_tp_pitch = -0.22 if is_v else -0.17
+		_tp_dist = 11.0 if is_heli else (7.2 if is_v else 3.15)
+		if _hint != null:
+			_hint.text = _hint_text()
+	elif not _tp_manual:
+		var f1 := _unit_tp_forward(tgt)
+		var tyaw := atan2(-f1.x, -f1.z)
+		_tp_yaw = lerp_angle(_tp_yaw, tyaw, 1.0 - exp(-2.4 * rdt))
+	var pivot := tgt.global_position
+	if not is_v:
+		var eye_y := tgt.global_position.y + 1.45
+		if tgt.has_method("eye_position"):
+			var ev2: Variant = tgt.call("eye_position")
+			if ev2 is Vector3:
+				eye_y = (ev2 as Vector3).y
+		var chest_h := clampf(eye_y - tgt.global_position.y - 0.14, 0.48, 1.38)
+		pivot = tgt.global_position + Vector3(0.0, chest_h, 0.0)
+	else:
+		var v_eye_y := tgt.global_position.y + (0.8 if is_heli else 1.85)
+		if not is_heli and tgt.has_method("view_eye"):
+			var ve2: Variant = tgt.call("view_eye")
+			if ve2 is Vector3:
+				v_eye_y = (ve2 as Vector3).y
+		var hull_h := 0.8 if is_heli else clampf(v_eye_y - tgt.global_position.y - 0.22, 1.15, 3.4)
+		pivot = tgt.global_position + Vector3(0.0, hull_h, 0.0)
+	var rot := Basis.from_euler(Vector3(_tp_pitch, _tp_yaw, 0.0), EULER_ORDER_YXZ)
+	var cam_fwd := -rot.z
+	var cam_right := rot.x
+	var shoulder := (0.60 * clampf(_tp_dist / 3.15, 0.65, 1.15)) if not is_v else 0.0
+	var focus_pt := pivot + cam_right * shoulder
+	var desired := focus_pt - cam_fwd * _tp_dist
+	var min_gnd := -999.0 if is_heli else (0.85 if is_v else 0.45)
+	var safe_pos := _safe_tp_cam_pos(tgt, pivot, desired, min_gnd)
+	if not _tp_has_pos:
+		_tp_pos = safe_pos
+		_tp_has_pos = true
+	else:
+		_tp_pos = _tp_pos.lerp(safe_pos, 1.0 - exp(-16.0 * rdt))
+	cam.fov = 64.0 if is_v else 62.0
+	cam.global_position = _tp_pos
+	var look_pt := focus_pt + cam_fwd * 14.0
+	if _tp_pos.distance_squared_to(look_pt) > 0.04:
+		var up_v := Vector3.UP
+		if absf((look_pt - _tp_pos).normalized().dot(up_v)) > 0.995:
+			up_v = Vector3.BACK
+		cam.look_at(look_pt, up_v)
+	if not cam.current:
+		cam.make_current()
+
+
+func _toggle_scope_view() -> bool:
+	if _game == null or not is_instance_valid(_game) or not _game.has_method("scope_view"):
+		return false
+	if _native_scope_active():
+		_close_native_scope()
+		_render_detail()
+		_render_top()
+		if _hint != null:
+			_hint.text = _hint_text()
+		return true
+	var rt: Variant = _target_recon_team(_sel)
+	if rt == null:
+		return false
+	if _free_cam:
+		_set_free_cam(false)
+	_stop_native_unit_cam()
+	_cam_follow = null
+	_cam_pull = false
+	_cam_hold = -1.0
+	var ok_s := bool(_game.call("scope_view", rt))
+	_render_detail()
+	_render_top()
+	if _hint != null:
+		_hint.text = _hint_text()
+	return ok_s
+
+
 func _follow_tick() -> void:
 	# 每帧把 _cam_target 刷新成目标的当前位置。_pull_camera 是直接平移相机实体
 	# （和小地图拖拽同一套），所以不需要猜游戏内部的焦点字段。
@@ -7265,8 +8157,17 @@ func _pick_at(pos: Vector2) -> void:
 func _camera() -> Camera3D:
 	if _free_cam and _free_cam_node != null and is_instance_valid(_free_cam_node) and _free_cam_node.current:
 		return _free_cam_node
+	var vp := get_viewport()
+	if vp != null:
+		var vc := vp.get_camera_3d()
+		if vc != null and is_instance_valid(vc) and vc.current:
+			return vc
 	if _game == null:
 		return null
+	if _game.has_method("view_camera"):
+		var vcam: Variant = _game.call("view_camera")
+		if vcam is Camera3D and is_instance_valid(vcam as Object):
+			return vcam as Camera3D
 	var c: Variant = _game.get("camera")
 	if c is Camera3D:
 		return c as Camera3D
@@ -7663,6 +8564,11 @@ func _paint_minimap(c: Control) -> void:
 		c.draw_line(cm2 - Vector2(5.0, 0.0), cm2 + Vector2(5.0, 0.0), C_AMBER, 1.3)
 		c.draw_line(cm2 - Vector2(0.0, 5.0), cm2 + Vector2(0.0, 5.0), C_AMBER, 1.3)
 
+	if _radio_mod != null:
+		_radio_mod.call("paint_minimap_tactical", c, frame, wb, _chain(), _show_tac, _points, self)
+	if _orders_mod != null:
+		_orders_mod.call("paint_minimap_orders", c, frame, wb, _chain(), self)
+
 	if _mini_hover_txt != "":
 		var hf := c.get_theme_default_font()
 		if hf != null:
@@ -7766,6 +8672,11 @@ func _paint_bubbles(c: Control) -> void:
 		return
 	var vs := c.size
 
+	if _radio_mod != null and not _native_scope_active() and _native_unit_view_mode() != 1:
+		_radio_mod.call("paint_world_tactical", c, cam, _chain(), _show_tac, _points)
+	if _orders_mod != null and not _native_scope_active() and _native_unit_view_mode() != 1:
+		_orders_mod.call("paint_world_orders", c, cam, _chain())
+
 	# 选中单位的射程数字标签（地面 3D 射程圈由 _tick_range_ring 渲染，不受相机近裁面斜切）
 	if _show_range and _sel != null and _ok(_sel) and _sel is Node3D:
 		var ri := _unit_attack_range(_sel)
@@ -7814,7 +8725,8 @@ func _paint_bubbles(c: Control) -> void:
 				c.draw_rect(br, C_AMBER, false, 1.0)
 				c.draw_string(font, br.position + Vector2(5.0, 12.0), btxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, C_AMBER)
 
-	if _sel != null and _ok(_sel) and _sel is Node3D:
+	var hide_self_ring := _native_scope_active() or _native_unit_view_mode() == 1
+	if not hide_self_ring and _sel != null and _ok(_sel) and _sel is Node3D:
 		var selpos := (_sel as Node3D).global_position
 		var behind := cam.is_position_behind(selpos)
 		var p0 := cam.unproject_position(selpos)
@@ -8498,6 +9410,12 @@ func _on_top_meta(meta: Variant) -> void:
 	if m == "freecam":
 		_toggle_free_cam()
 		return
+	if m == "unitview":
+		_cycle_unit_view()
+		return
+	if m == "scope":
+		_toggle_scope_view()
+		return
 	if m != "sp" or _sp_ext:
 		return
 	if _sp_idx >= SPEEDS.size() - 1:
@@ -8892,6 +9810,8 @@ func _hint_text() -> String:
 	if _free_cam:
 		var lock_s := "已锁定鼠标(V/Esc解锁)" if _fc_mouse_lock else "按住右键/中键旋转 · V锁定视角"
 		return "【3D自由视角 · %.0fm/s】WASD 沿镜头飞行 · Q降/E升 · %s · 滚轮调速 · Shift加速 · Alt+C退出" % [_fc_speed, lock_s]
+	if _native_unit_view_mode() == 2:
+		return "【第三人称过肩】按住右键/中键环绕 · 滚轮调距 · 单击右击回正 · 点击其他单位切换 · V切换/退出 · Esc退出"
 	var t := "F7 隐藏 · F6 精简 · F8 对话" + ("" if _dlg_on else "（关）")
 	if _perf_mode:
 		t += " · [性能模式]"
@@ -8903,7 +9823,7 @@ func _hint_text() -> String:
 		t += " · [班组标记]"
 	if _outline_on:
 		t += " · [阵营描边]"
-	return t + " · Alt+C 3D自由视角 · Alt+L 世系图 · U 面板 · 点榜单/左栏跳转 · 滚轮翻左栏"
+	return t + " · V 兵/车视角 · T 狙击瞄具 · Alt+C 3D自由视角 · Alt+L 世系图 · U 面板"
 
 
 func _fit_left_now() -> void:
@@ -8943,6 +9863,8 @@ func _fit_left_height(sz: Vector2) -> void:
 func _exit_tree() -> void:
 	_clear_outlines()
 	_clear_range_ring()
+	_stop_native_unit_cam()
+	_close_native_scope()
 	_set_free_cam(false)
 	if _free_cam_node != null and is_instance_valid(_free_cam_node):
 		_free_cam_node.queue_free()
@@ -9019,6 +9941,8 @@ func _set_free_cam(on: bool) -> void:
 	if on:
 		if _game == null or not is_instance_valid(_game):
 			return
+		_stop_native_unit_cam()
+		_close_native_scope()
 		var vc: Variant = _game.get("camera")
 		if not (vc is Camera3D) or not is_instance_valid(vc as Object):
 			return
@@ -9320,6 +10244,19 @@ func _draw_cp_mark(c: Control, sp: Vector2, col: Color, safe: bool, is_co: bool)
 func _minimap_input(c: Control, ev: InputEvent) -> void:
 	if ev is InputEventMouseButton:
 		var mb := ev as InputEventMouseButton
+		if _orders_mod != null and bool(_orders_mod.call("is_picking")) and mb.pressed:
+			if mb.button_index == MOUSE_BUTTON_RIGHT:
+				_orders_mod.call("cancel_pick")
+				c.accept_event()
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if _in_map_rect(mb.position, c.size):
+					var frame_o := Rect2(14.0, 14.0, c.size.x - 28.0, c.size.y - 28.0)
+					var wb_o := _world_bounds()
+					var wpt_o := _map_to_world(mb.position, frame_o, wb_o)
+					_orders_mod.call("handle_pick_world", wpt_o)
+					c.accept_event()
+					return
 		if _cmd_pick != "" and mb.pressed:
 			if mb.button_index == MOUSE_BUTTON_RIGHT:
 				_cmd_set_pick("")
@@ -9336,6 +10273,8 @@ func _minimap_input(c: Control, ev: InputEvent) -> void:
 					c.accept_event()
 					return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed and _orders_mod != null and bool(_orders_mod.call("radial_visible")):
+				_orders_mod.call("close_radial")
 			if mb.pressed and not _in_map_rect(mb.position, c.size):
 				return
 			_map_drag = mb.pressed
@@ -9345,10 +10284,15 @@ func _minimap_input(c: Control, ev: InputEvent) -> void:
 				_cam_pull = false
 			c.accept_event()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			# 右键点选小地图上的单位/载具，直接弹详情卡；左键仍然是拖镜头
+			# 右键点选小地图上的单位/载具，直接弹详情卡；Shift+右键或点在据点/空地时弹出两步快捷指令环
 			if not _in_map_rect(mb.position, c.size):
 				return
-			_minimap_pick(mb.position, c)
+			if mb.shift_pressed and _orders_mod != null:
+				var frame_s := Rect2(14.0, 14.0, c.size.x - 28.0, c.size.y - 28.0)
+				var wpt_s := _map_to_world(mb.position, frame_s, _world_bounds())
+				_orders_mod.call("show_radial", c.global_position + mb.position, wpt_s)
+			else:
+				_minimap_pick(mb.position, c)
 			c.accept_event()
 	elif ev is InputEventMouseMotion:
 		var mm := ev as InputEventMouseMotion
@@ -9389,7 +10333,11 @@ func _minimap_pick(pos: Vector2, c: Control) -> void:
 			bd = d
 			best = u
 	if best == null:
-		_clear_sel(false)
+		if _orders_mod != null:
+			var wpt_r := _map_to_world(pos, frame, wb)
+			_orders_mod.call("show_radial", c.global_position + pos, wpt_r)
+		else:
+			_clear_sel(false)
 		return
 	_select_unit(best)
 
@@ -9608,9 +10556,19 @@ func _selfcheck() -> void:
 		return
 	var all := _all_units()
 	f.store_line("=== DEFILADE SPECTATOR HUD v4.1 SELFCHECK ===")
-	f.store_line("soldiers blue=%d red=%d vehicles=%d feed=%d" % [
-		_blue.size(), _red.size(), _veh.size(), _feed_rows.size()
+	f.store_line("soldiers blue=%d red=%d vehicles=%d feed=%d vp=(%.0f,%.0f)" % [
+		_blue.size(), _red.size(), _veh.size(), _feed_rows.size(),
+		_root.size.x if _root != null else 0.0, _root.size.y if _root != null else 0.0
 	])
+	var pinfo := PackedStringArray()
+	for pk in ["top", "left", "mini", "rank", "rescue", "feed", "radio", "orders"]:
+		var pv: Variant = _pane_nodes.get(pk, null)
+		if pv is Control and is_instance_valid(pv as Object):
+			var pc := pv as Control
+			pinfo.append("%s:%s@(%.0f,%.0f)[%.0fx%.0f]" % [
+				pk, "1" if pc.visible else "0", pc.position.x, pc.position.y, pc.size.x, pc.size.y
+			])
+	f.store_line("panes " + " ".join(pinfo))
 	# 引擎级瓶颈定位：draws 高 = GPU/填充率，proc/phys 高 = CPU/物理
 	f.store_line("fps=%d  proc=%.1fms  phys=%.1fms  draws=%d  nodes=%d  perf_mode=%s" % [
 		int(Performance.get_monitor(Performance.TIME_FPS)),
@@ -10049,10 +11007,11 @@ func _wrap_mod_header(p: PanelContainer, title: String, key: String, rtl: RichTe
 	hl.text = title
 	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hl.add_theme_font_size_override("font_size", 10)
-	hl.add_theme_color_override("font_color", Color(0.56, 0.65, 0.72, 1.0))
+	hl.add_theme_color_override("font_color", C_GOLD)
 	hl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hrow.add_child(hl)
 	hrow.add_child(_make_chip_btn("×", "关闭%s" % title, false, _set_pane_visible.bind(key, false)))
+	vbox.add_child(HairPaint.new())
 	vbox.add_child(rtl)
 	return hl
 
@@ -10103,6 +11062,9 @@ func _build_pane_menu() -> void:
 		["rank", "击杀榜"],
 		["rescue", "救援榜"],
 		["feed", "击杀播报"],
+		["radio", "指挥电台"],
+		["orders", "战地任务"],
+		["tac", "态势连线"],
 		["cmd", "指挥控制条"],
 		["lineage", "世系图 (Alt+L)"],
 		["range", "攻击射程圈"],
@@ -10141,6 +11103,8 @@ func _is_pane_open(key: String) -> bool:
 		return _lin_panel != null and _lin_panel.visible
 	if key == "range":
 		return _show_range
+	if key == "tac":
+		return _show_tac
 	if key == "freecam":
 		return _free_cam
 	return bool(_pane_vis.get(key, true))
@@ -10159,6 +11123,10 @@ func _apply_pane_vis() -> void:
 		_rescue.visible = bool(_pane_vis.get("rescue", true))
 	if _feed != null:
 		_feed.visible = bool(_pane_vis.get("feed", true))
+	if _radio_wrap != null:
+		_radio_wrap.visible = bool(_pane_vis.get("radio", true))
+	if _orders_wrap != null:
+		_orders_wrap.visible = bool(_pane_vis.get("orders", true))
 
 
 func _set_pane_visible(key: String, vis: bool) -> void:
@@ -10188,9 +11156,16 @@ func _set_pane_visible(key: String, vis: bool) -> void:
 			_bub.queue_redraw()
 		_refresh_pane_menu()
 		return
+	if key == "tac":
+		_show_tac = vis
+		if _mini != null:
+			_mini.queue_redraw()
+		if _bub != null:
+			_bub.queue_redraw()
+		_refresh_pane_menu()
+		return
 	if key == "freecam":
 		_set_free_cam(vis)
-		return
 		_refresh_pane_menu()
 		return
 	_pane_vis[key] = vis
@@ -10210,6 +11185,12 @@ func _set_pane_visible(key: String, vis: bool) -> void:
 				_render_rescue()
 			"feed":
 				_render_feed()
+			"radio":
+				if _radio_mod != null:
+					_radio_mod.call("tick", _chain(), _left_tab_eff())
+			"orders":
+				if _orders_mod != null:
+					_orders_mod.call("tick", _chain(), _left_tab_eff())
 	_refresh_pane_menu()
 	_layout()
 	_save_panes()
@@ -10252,6 +11233,9 @@ func _set_all_panes(vis: bool) -> void:
 		if _cmd_bar != null:
 			_cmd_bar.visible = false
 		_cmd_set_pick("")
+		if _orders_mod != null:
+			_orders_mod.call("cancel_pick")
+			_orders_mod.call("close_radial")
 		if _lin_panel != null:
 			_lin_panel.visible = false
 	elif _shown:
