@@ -456,6 +456,8 @@ var _mini_hover_txt := ""
 var _veh_kind_names: Array = []
 var _veh_kind_loaded := false
 var _was_match_over := false
+var _arena_id := 0
+var _was_backdrop := false
 # 「跟随观察」的持续跟随目标。原实现设 _cam_pull=true 后再没复位，
 # 相机会被永久锁死在一个静态点，既跟不上人也不能再自由移动。
 var _cam_follow: Node = null
@@ -775,6 +777,16 @@ func _process(delta: float) -> void:
 				_layer.visible = false
 			return
 		_on_match()
+	else:
+		var ar_v: Variant = _game.get("arena")
+		var aid_now := (ar_v as Object).get_instance_id() if (ar_v != null and is_instance_valid(ar_v as Object)) else 0
+		var bd_now := _flag(_game, "_menu_backdrop")
+		if (aid_now != 0 and _arena_id != 0 and aid_now != _arena_id) or (_was_backdrop and not bd_now):
+			_on_match()
+		else:
+			if aid_now != 0 and _arena_id == 0:
+				_arena_id = aid_now
+			_was_backdrop = bd_now
 	if _shown and not _layer.visible:
 		_layer.visible = true
 	var rdt := delta
@@ -1300,6 +1312,12 @@ func _on_match() -> void:
 	_sur = _game.get("surrender")
 	if _game != null and is_instance_valid(_game):
 		_game.set_meta("spec_hud", self)
+		var ar0: Variant = _game.get("arena")
+		_arena_id = (ar0 as Object).get_instance_id() if (ar0 != null and is_instance_valid(ar0 as Object)) else 0
+		_was_backdrop = _flag(_game, "_menu_backdrop")
+	else:
+		_arena_id = 0
+		_was_backdrop = false
 	if _dlg == null:
 		var scr: Variant = load("res://Defilade-spectator/dialogue_manager.gd")
 		if scr != null and scr is GDScript:
@@ -10283,16 +10301,28 @@ func _minimap_input(c: Control, ev: InputEvent) -> void:
 			else:
 				_cam_pull = false
 			c.accept_event()
-		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-			# 右键点选小地图上的单位/载具，直接弹详情卡；Shift+右键或点在据点/空地时弹出两步快捷指令环
+		if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			# 右键优先识别据点（16px 内直接弹快捷指令环），其余再点选单位/载具或空白处弹指令环
 			if not _in_map_rect(mb.position, c.size):
 				return
-			if mb.shift_pressed and _orders_mod != null:
-				var frame_s := Rect2(14.0, 14.0, c.size.x - 28.0, c.size.y - 28.0)
-				var wpt_s := _map_to_world(mb.position, frame_s, _world_bounds())
-				_orders_mod.call("show_radial", c.global_position + mb.position, wpt_s)
-			else:
-				_minimap_pick(mb.position, c)
+			var frame_s := Rect2(14.0, 14.0, c.size.x - 28.0, c.size.y - 28.0)
+			var wb_s := _world_bounds()
+			if _orders_mod != null:
+				if mb.shift_pressed:
+					var wpt_s := _map_to_world(mb.position, frame_s, wb_s)
+					_orders_mod.call("show_radial", c.global_position + mb.position, wpt_s)
+					c.accept_event()
+					return
+				for pt_v in _points:
+					if pt_v is Dictionary:
+						var pp_v: Variant = (pt_v as Dictionary).get("pos")
+						if pp_v is Vector3:
+							var sp_pt := _to_map(pp_v as Vector3, frame_s, wb_s)
+							if sp_pt.distance_to(mb.position) <= 16.0:
+								_orders_mod.call("show_radial", c.global_position + mb.position, pp_v as Vector3, "%s点" % String((pt_v as Dictionary).get("name", "")))
+								c.accept_event()
+								return
+			_minimap_pick(mb.position, c)
 			c.accept_event()
 	elif ev is InputEventMouseMotion:
 		var mm := ev as InputEventMouseMotion

@@ -343,7 +343,7 @@ func _submit_order(otype: String, world_pos: Vector3, pt_label: String = "") -> 
 	if res_v is Dictionary:
 		var res := res_v as Dictionary
 		if bool(res.get("ok", false)):
-			var pis: Array = res.get("assigned_platoons", [])
+			var pis: Array = res.get("pis", res.get("assigned_platoons", []))
 			var p_str := _fmt_pis(pis)
 			_set_flash("已下达 #%d %s (%s)" % [int(res.get("id", 0)), String(res.get("type_lbl", otype)), p_str], false)
 			_prev_sig = ""
@@ -444,7 +444,8 @@ func _on_reinforce_order(oid: int) -> void:
 	if res_v is Dictionary:
 		var res := res_v as Dictionary
 		if bool(res.get("ok", false)):
-			_set_flash("#%d 已增派 %d排 驰援" % [oid, int(res.get("pi", 0)) + 1], false)
+			var rpis: Array = res.get("pis", [])
+			_set_flash("#%d 已增派 %s 驰援" % [oid, _fmt_pis(rpis)], false)
 		else:
 			_set_flash(String(res.get("why", "暂无可用增援排")), true)
 	_prev_sig = ""

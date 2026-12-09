@@ -1,26 +1,25 @@
 {
     "mod_name":  "Defilade 观战指挥整合包",
-    "version":  "v3.0.0",
-    "build_stamp":  "2026-12-10 07:05",
-    "released_at":  "2026-12-10T07:05:44+08:00",
+    "version":  "v3.0.1",
+    "build_stamp":  "2026-12-10 07:42",
+    "released_at":  "2026-12-10T07:42:12+08:00",
     "game_version":  "v0.1.212",
     "changelog":  [
-                      "重大升级 v3.0.0：新增独立工事与紧急野战筑垒模块（fortification_mgr.gd），依托原版 TrenchBrush / TrenchNet 恢复据点筑垒（战壕/驻守房屋沙袋/铁丝网/重机枪位）并加入受阻班自主野战挖壕（STALLED → ENTRENCHING → DEFENDING）",
-                      "新增玩家可感知 HUD 系统：指挥电台流与排级战果徽章（hud_radio.gd）、战术连线与据点工事进度展示、任务单（Field Orders）意图覆写与小地图/右键指令环（player_orders.gd + hud_orders_panel.gd）及联机/观战权限隔离",
-                      "接入原版隐藏多视角与事件信号：支持单兵第一/越肩第三人称视角与狙击手热成像瞄准镜（cycle_unit_view / scope_view），dialogue_manager.gd 接入阵亡/倒地/开火/进掩体即时信号与精准伤亡/士气战绩统计",
-                      "全面修复原地卡死与抗劫持：修复 Squad 非 Node3D 定位（_centre_of）、is_digging_protected 误锁、SquadDrill.firm 与单兵防守姿态残留（_release_squad_motion）、0.5s 抗 RtsCommander 劫持同步，以及顺风拉烟班跟进",
-                      "强化落后抢点与背水一战：40 分差及以上/全失旗危机直入背水反扑并保持完整排级协同，限制逆风扩建多余 FOB，修复 Helipad 停机坪冷却锁与 HUD 面板视口边界钳制，双版同步发布整合版与纯净版"
+                      "修复玩家任务单（Field Orders）控制玩家队伍失效：command_chain 仅对任务单主动托管的排放行 sq.player 锁并保持 PRIO_PLAYER 抗劫持同步；未受托的自操班组仍保持玩家手操不被干涉，修正小地图右键据点优先级与任务单提示显示",
+                      "修复重开对局/从菜单切入战局不重置导致的开局锁原地：监测 Game.arena 重建与 _menu_backdrop 切换自动触发 reset_match()，同步以局内相对时间 (_match_t0) 判定开局保护并加上开局 45 秒背水一战保护窗",
+                      "修复开局多排任务分配扎堆与原地呆站：清理 refresh_chain 与 assign 中的阵亡空班占位，统计活跃排已认领据点避免新排全部挤在同一面旗，补齐 SMOKE 首帧前推与 RESERVE 开局跟进",
+                      "（含 v3.0.0 全量特性：独立工事与紧急野战筑垒 fortification_mgr.gd、指挥电台与排级徽章、任务单意图覆写、原生第一/越肩第三人称与热成像瞄准镜视角、事件信号对话与双版打包）"
                   ],
     "packages":  {
                      "spectator_bundle":  {
-                                              "filename":  "Defilade-Spectator-ModPack-v3.0.0.zip",
-                                              "size":  3540953,
-                                              "sha256":  "00F4A3B64F81E4289E2DDCE355FD64A5945BFC7FF6DD184FB72716DF794D8F5E"
+                                              "filename":  "Defilade-Spectator-ModPack-v3.0.1.zip",
+                                              "size":  3542053,
+                                              "sha256":  "0C1BCD6683FD7E00B91D6168DC92B21C475D523AF63320CD53B58341BF119270"
                                           },
                      "spectator_pure":  {
-                                            "filename":  "Defilade-Spectator-Pure-v3.0.0.zip",
-                                            "size":  1030795,
-                                            "sha256":  "2F409D684585C576857A3C6506E153FA7818B85D612FD309D2F2FA81062BFC1F"
+                                            "filename":  "Defilade-Spectator-Pure-v3.0.1.zip",
+                                            "size":  1031895,
+                                            "sha256":  "37A60F3CA9DCB47878086B891EC7881345A597220C544759770248A57709ED17"
                                         }
                  }
 }

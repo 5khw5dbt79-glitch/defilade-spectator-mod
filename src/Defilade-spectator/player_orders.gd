@@ -275,14 +275,20 @@ func create_order(team: int, otype: String, target: Vector3, manual_pis: Array =
 	}
 	orders.append(ord)
 
-	# 安全打断并一键强转进
+	# 安全打断并一键强转进：只有 redeploy_platoon_to 真实成功分配兵力才登记任务单
+	var ok_pis: Array = []
 	var pl_tags := PackedStringArray()
 	for pi_v in pis:
 		var pi := int(pi_v)
-		_unpin_platoon(team, pi)
-		_pin_map["%d_%d" % [team, pi]] = oid
-		pl_tags.append("%d排" % (pi + 1))
-		_ch.call("redeploy_platoon_to", team, pi, target, otype)
+		if bool(_ch.call("redeploy_platoon_to", team, pi, target, otype)):
+			_unpin_platoon(team, pi)
+			_pin_map["%d_%d" % [team, pi]] = oid
+			ok_pis.append(pi)
+			pl_tags.append("%d排" % (pi + 1))
+	if ok_pis.is_empty():
+		orders.pop_back()
+		return {"ok": false, "why": "所选排暂无可调度作战班（或全员已阵亡）"}
+	ord["assigned_platoons"] = ok_pis.duplicate()
 	ord["status"] = "active"
 	ord["status_msg"] = "%s 执行中" % "+".join(pl_tags)
 
@@ -292,7 +298,7 @@ func create_order(team: int, otype: String, target: Vector3, manual_pis: Array =
 		"atk" if otype != "defend" else "ok")
 	_ch.call("_log_raw", "ORDER #%d %s %s %s -> %s (%s)" % [
 		oid, tm_s, ord["type_lbl"], pt_nm, "+".join(pl_tags), mode_s])
-	return {"ok": true, "id": oid, "pis": pis, "order": ord}
+	return {"ok": true, "id": oid, "pis": ok_pis, "assigned_platoons": ok_pis, "type_lbl": ord["type_lbl"], "order": ord}
 
 
 func cancel_order(oid: int) -> void:
