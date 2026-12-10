@@ -1,6 +1,9 @@
 extends RefCounted
 ## P1 指挥电台流 + 排级战果标签 + 战场态势/工事可视化模块
+## 作者：RyanGevin
 ## 由 spectator_hud.gd 加载并挂载，复用 HudLook 样式。
+
+const MOD_AUTHOR := "RyanGevin"
 
 const MAX_SHOW := 4
 const RADIO_MAX_BUF := 24
@@ -56,13 +59,14 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 
 	var ttl := Label.new()
 	ttl.text = "COMMAND RADIO"
+	ttl.tooltip_text = "指挥电台 · by " + MOD_AUTHOR
 	ttl.add_theme_font_size_override("font_size", 10)
 	ttl.add_theme_color_override("font_color", Color(0.95, 0.78, 0.35, 0.96))
 	ttl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_child(ttl)
 
 	var live_lbl := Label.new()
-	live_lbl.text = "LIVE"
+	live_lbl.text = "LIVE · by " + MOD_AUTHOR
 	live_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	live_lbl.add_theme_font_size_override("font_size", 8)
 	live_lbl.add_theme_color_override("font_color", Color(0.45, 0.86, 0.55, 0.90))

@@ -1,25 +1,26 @@
 {
     "mod_name":  "Defilade 观战指挥整合包",
-    "version":  "v3.0.1",
-    "build_stamp":  "2026-12-10 07:42",
-    "released_at":  "2026-12-10T07:42:12+08:00",
+    "author":  "RyanGevin",
+    "version":  "v3.0.2",
+    "build_stamp":  "2026-12-10 10:31",
+    "released_at":  "2026-12-10T10:31:19+08:00",
     "game_version":  "v0.1.212",
     "changelog":  [
+                      "新增 RyanGevin 屏幕左下角常驻半透明水印（独立 CanvasLayer layer=58，不拦截点击、不随 F7/F6 丢失）与全套面板署名（FIELD ORDERS / COMMAND RADIO / UI 面板开关 / 指挥官世系图 / 战局结算 / 底部提示条）及安装器/更新器/打包清单作者署名",
                       "修复玩家任务单（Field Orders）控制玩家队伍失效：command_chain 仅对任务单主动托管的排放行 sq.player 锁并保持 PRIO_PLAYER 抗劫持同步；未受托的自操班组仍保持玩家手操不被干涉，修正小地图右键据点优先级与任务单提示显示",
                       "修复重开对局/从菜单切入战局不重置导致的开局锁原地：监测 Game.arena 重建与 _menu_backdrop 切换自动触发 reset_match()，同步以局内相对时间 (_match_t0) 判定开局保护并加上开局 45 秒背水一战保护窗",
-                      "修复开局多排任务分配扎堆与原地呆站：清理 refresh_chain 与 assign 中的阵亡空班占位，统计活跃排已认领据点避免新排全部挤在同一面旗，补齐 SMOKE 首帧前推与 RESERVE 开局跟进",
-                      "（含 v3.0.0 全量特性：独立工事与紧急野战筑垒 fortification_mgr.gd、指挥电台与排级徽章、任务单意图覆写、原生第一/越肩第三人称与热成像瞄准镜视角、事件信号对话与双版打包）"
+                      "修复开局多排任务分配扎堆与原地呆站：清理 refresh_chain 与 assign 中的阵亡空班占位，统计活跃排已认领据点避免新排全部挤在同一面旗，补齐 SMOKE 首帧前推与 RESERVE 开局跟进"
                   ],
     "packages":  {
                      "spectator_bundle":  {
-                                              "filename":  "Defilade-Spectator-ModPack-v3.0.1.zip",
-                                              "size":  3542053,
-                                              "sha256":  "0C1BCD6683FD7E00B91D6168DC92B21C475D523AF63320CD53B58341BF119270"
+                                              "filename":  "Defilade-Spectator-ModPack-v3.0.2.zip",
+                                              "size":  3543021,
+                                              "sha256":  "32CF72FDFB0486922F74873064A8BE22E8D3E041CB6FE084A6D6A0DA79BD7381"
                                           },
                      "spectator_pure":  {
-                                            "filename":  "Defilade-Spectator-Pure-v3.0.1.zip",
-                                            "size":  1031895,
-                                            "sha256":  "37A60F3CA9DCB47878086B891EC7881345A597220C544759770248A57709ED17"
+                                            "filename":  "Defilade-Spectator-Pure-v3.0.2.zip",
+                                            "size":  1032864,
+                                            "sha256":  "392BAA36871D268997346F0D643991B800F10154334F8C0FB669ED160F022D32"
                                         }
                  }
 }

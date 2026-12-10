@@ -1,4 +1,5 @@
 ﻿# Defilade 观战指挥整合包 - 一键安装 / 升级 / 卸载脚本
+# 作者：RyanGevin
 param(
     [ValidateSet("Install", "Update", "Uninstall")]
     [string]$Action = "Install",
@@ -9,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
+$ModAuthor = 'RyanGevin'
 
 function Test-DefiladeDir([string]$Dir) {
     if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
@@ -141,6 +143,9 @@ function Load-JsonFile([string]$Path) {
 }
 
 try {
+    Write-Host '============================================================' -ForegroundColor DarkCyan
+    Write-Host ("  Defilade 观战指挥 Mod 安装程序  by " + $ModAuthor) -ForegroundColor Cyan
+    Write-Host '============================================================' -ForegroundColor DarkCyan
     $modSrc = Join-Path $PSScriptRoot 'mod_files'
     if ($Action -ne 'Uninstall' -and -not (Test-Path -LiteralPath $modSrc -PathType Container)) {
         throw ('缺少补丁文件目录：' + $modSrc)
@@ -296,12 +301,13 @@ try {
     ($trackObj | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $manifestTrack -Encoding UTF8
 
     $instInfo = Load-JsonFile (Join-Path $GameDir 'Defilade-spectator\spec_installed.json')
-    $verStr = if ($instInfo -and $instInfo.version) { [string]$instInfo.version } else { 'v3.0.0' }
+    $verStr = if ($instInfo -and $instInfo.version) { [string]$instInfo.version } else { 'v3.0.1' }
     $titleStr = if ($instInfo -and $instInfo.mod_name) { [string]$instInfo.mod_name } elseif ($isPure) { 'Defilade 观战指挥纯净版' } else { 'Defilade 观战指挥整合包' }
+    $authorStr = if ($instInfo -and $instInfo.author) { [string]$instInfo.author } else { $ModAuthor }
 
     Write-Host ''
     Write-Host '============================================================' -ForegroundColor Green
-    Write-Host ("  安装成功！$titleStr ($verStr) 已就绪") -ForegroundColor Green
+    Write-Host ("  安装成功！$titleStr ($verStr) by $authorStr 已就绪") -ForegroundColor Green
     Write-Host '  - 直接从 Steam 启动游戏即可生效' -ForegroundColor White
     if ($isPure) {
         Write-Host '  - 纯净版保持原版英文与原版规则（不含汉化 / 联机解锁 / 倍速模块）' -ForegroundColor White

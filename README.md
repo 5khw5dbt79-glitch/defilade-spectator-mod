@@ -1,6 +1,6 @@
 # Defilade 观战增强与整合 Mod Pack
 
-> **Defilade Demo** 观战增强与整合 Mod：简体中文汉化 + 联机解锁 + 倍速控制 + 全视角观战 HUD 与实时合兵指挥，自带一键安装脚本与在线自动更新。
+> **by RyanGevin** · **Defilade Demo** 观战增强与整合 Mod：简体中文汉化 + 联机解锁 + 倍速控制 + 全视角观战 HUD 与实时合兵指挥，自带一键安装脚本与在线自动更新。
 
 ## 包含内容
 - **简体中文汉化** (`Defilade-zh-CN`)
@@ -15,8 +15,8 @@
 
 ## 快速安装（玩家使用）
 1. 前往 Releases 或仓库 [`dist/`](./dist) 目录下载对应版本：
-   - **整合版**：`Defilade-Spectator-ModPack-v3.0.1.zip`（含汉化 + 联机解锁 + 倍速条 + 观战指挥）
-   - **纯净版**：`Defilade-Spectator-Pure-v3.0.1.zip`（仅含观战 HUD、AI 指挥链、筑垒与无线电对话，保留英文原版界面与规则）
+   - **整合版**：`Defilade-Spectator-ModPack-v3.0.2.zip`（含汉化 + 联机解锁 + 倍速条 + 观战指挥）
+   - **纯净版**：`Defilade-Spectator-Pure-v3.0.2.zip`（仅含观战 HUD、AI 指挥链、筑垒与无线电对话，保留英文原版界面与规则）
 2. 将压缩包**解压到任意文件夹**（无需提前放进游戏目录）。
 3. 双击运行 **`一键安装mod.cmd`**：
    - 自动扫描 Steam 游戏目录，自动备份原版 `Defilade.pck` 为 `Defilade.original.pck` 并部署全部 Mod。

@@ -1,5 +1,6 @@
 extends Node
 ## Defilade 观战 HUD v4
+## 作者：RyanGevin
 ##
 ## 士兵士气（MORALE）/ 点击查看（身体部位 + 战绩 + 军衔）/ 击杀排行榜 + 击杀播报 /
 ## 世界锚定对话气泡（去重 + 情境化）/ 战术小地图（选中同步）
@@ -8,6 +9,7 @@ extends Node
 ## 快捷键：F7 显示 / 隐藏　　Esc 或右键 取消选中
 
 const TAG := "[spec-hud]"
+const MOD_AUTHOR := "RyanGevin"
 const TICK := 0.16
 const RESCAN := 1.0
 const BUBBLE_MAX := 12      # 军官对话系统产出密度高；8 条实测仍会满载（73 人同时说话），放到 12
@@ -158,6 +160,8 @@ const CALLSIGN := [
 var _game: Node = null
 var _layer: CanvasLayer = null
 var _root: Control = null
+var _wm_layer: CanvasLayer = null
+var _wm_lbl: Label = null
 var _top: PanelContainer = null
 var _top_lbl: RichTextLabel = null
 var _left: PanelContainer = null
@@ -604,8 +608,8 @@ func _ready() -> void:
 	_build()
 	_spec_upd_init()
 	_dump_native_hotkeys()
-	print("%s v4 loaded (F7 hide / F6 compact / click a man / speed %s)" % [
-		TAG, "external" if _sp_ext else "native"])
+	print("%s v4 loaded (by %s | F7 hide / F6 compact / click a man / speed %s)" % [
+		TAG, MOD_AUTHOR, "external" if _sp_ext else "native"])
 
 
 func _dump_native_hotkeys() -> void:
@@ -1516,6 +1520,25 @@ func _build() -> void:
 	_bub.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_bub)
 
+	# 屏幕左下角常驻半透明作者水印（独立画布层，不抢点击且受面板遮盖）
+	_wm_layer = CanvasLayer.new()
+	_wm_layer.name = "DefiladeWatermark"
+	_wm_layer.layer = 58
+	_wm_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_wm_layer)
+	_wm_lbl = Label.new()
+	_wm_lbl.text = "Defilade Spectator Mod · by " + MOD_AUTHOR
+	_wm_lbl.add_theme_font_size_override("font_size", 11)
+	_wm_lbl.add_theme_color_override("font_color", Color(0.95, 0.96, 0.98, 0.34))
+	_wm_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.38))
+	_wm_lbl.add_theme_constant_override("shadow_offset_x", 1)
+	_wm_lbl.add_theme_constant_override("shadow_offset_y", 1)
+	_wm_lbl.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_wm_lbl.offset_left = 12.0
+	_wm_lbl.offset_bottom = -6.0
+	_wm_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_wm_layer.add_child(_wm_lbl)
+
 	_top = _panel(12.0, 6.0, 0.0, ST_ON)
 	_root.add_child(_top)
 	_top_row_cls = _resolve_cls_script("TopRow", [
@@ -1536,7 +1559,7 @@ func _build() -> void:
 	_top_lbl.mouse_filter = Control.MOUSE_FILTER_STOP
 	_top_lbl.meta_clicked.connect(_on_top_meta)
 	trow.add_child(_top_lbl)
-	_pane_menu_btn = _make_chip_btn("面板", "选择显示或关闭各块 UI 面板 (U)", false, _toggle_pane_menu)
+	_pane_menu_btn = _make_chip_btn("面板", "选择显示或关闭各块 UI 面板 (U) · by " + MOD_AUTHOR, false, _toggle_pane_menu)
 	trow.add_child(_pane_menu_btn)
 	trow.add_child(_make_chip_btn("世系", "显示/关闭指挥官世系图 (Alt+L)", false, _toggle_lineage_panel))
 	trow.add_child(_make_chip_btn("×", "关闭顶部信息栏（可从右下角 UI 按钮或按 U 打开）", false, _set_pane_visible.bind("top", false)))
@@ -1557,6 +1580,7 @@ func _build() -> void:
 	_cmd_bar.add_child(crow)
 	var ctitle := Label.new()
 	ctitle.text = "指挥"
+	ctitle.tooltip_text = "Defilade 观战指挥 Mod · by " + MOD_AUTHOR
 	ctitle.add_theme_font_size_override("font_size", 9)
 	ctitle.add_theme_color_override("font_color", C_DIM)
 	ctitle.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1826,7 +1850,7 @@ func _build() -> void:
 	sum_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	scol.add_child(sum_bar)
 	var sum_lbl := Label.new()
-	sum_lbl.text = "战局结算"
+	sum_lbl.text = "战局结算 · by " + MOD_AUTHOR
 	sum_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sum_lbl.add_theme_font_size_override("font_size", 10)
 	sum_lbl.add_theme_color_override("font_color", C_DIM)
@@ -2058,6 +2082,9 @@ func _layout() -> void:
 		_hint.text = _hint_text()
 		var hw := maxf(_hint.size.x, _hint.get_minimum_size().x)
 		_hint.position = Vector2(maxf(sz.x - hw - 10.0, 10.0), sz.y - 18.0)
+	if _wm_lbl != null and is_instance_valid(_wm_lbl):
+		var wh := maxf(_wm_lbl.size.y, _wm_lbl.get_minimum_size().y)
+		_wm_lbl.position = Vector2(12.0, maxf(sz.y - wh - 6.0, 6.0))
 	if _ui_restore_btn != null:
 		var need_restore := not bool(_pane_vis.get("top", true))
 		_ui_restore_btn.visible = need_restore
@@ -9841,7 +9868,7 @@ func _hint_text() -> String:
 		t += " · [班组标记]"
 	if _outline_on:
 		t += " · [阵营描边]"
-	return t + " · V 兵/车视角 · T 狙击瞄具 · Alt+C 3D自由视角 · Alt+L 世系图 · U 面板"
+	return t + " · V 兵/车视角 · T 狙击瞄具 · Alt+C 3D自由视角 · Alt+L 世系图 · U 面板 · by " + MOD_AUTHOR
 
 
 func _fit_left_now() -> void:
@@ -10876,7 +10903,7 @@ func _build_lineage_panel() -> void:
 	vbox.add_child(hrow)
 
 	var title := Label.new()
-	title.text = "指挥官更换世系图  [拖动移动 · Alt+L/Esc 开关 · 滚轮翻看]"
+	title.text = "指挥官更换世系图  [拖动移动 · Alt+L/Esc 开关 · 滚轮翻看] · by " + MOD_AUTHOR
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 13)
 	title.add_theme_color_override("font_color", Color(0.95, 0.78, 0.35))
@@ -11121,6 +11148,14 @@ func _build_pane_menu() -> void:
 	var b_reset := _make_chip_btn("复位", "恢复全部面板默认位置与显示 (F2)", false, _reset_panes)
 	b_reset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	arow.add_child(b_reset)
+
+	var pm_auth := Label.new()
+	pm_auth.text = "Defilade 观战指挥 Mod · by " + MOD_AUTHOR
+	pm_auth.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	pm_auth.add_theme_font_size_override("font_size", 8)
+	pm_auth.add_theme_color_override("font_color", C_MUTE)
+	pm_auth.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(pm_auth)
 
 	_make_draggable(_pane_menu, "pane_menu")
 	_refresh_pane_menu()

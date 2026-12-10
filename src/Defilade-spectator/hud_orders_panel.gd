@@ -1,6 +1,9 @@
 extends RefCounted
 ## P2-P4 战地任务单面板 + 两步快捷指令环 + 联机权限锁
+## 作者：RyanGevin
 ## 由 spectator_hud.gd 加载并挂载：玩家负责战略任务单与划排布防，AI 指挥链负责战术协同执行。
+
+const MOD_AUTHOR := "RyanGevin"
 
 const STATUS_CN := {
 	"pending": "待执行",
@@ -65,11 +68,19 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 
 	var ttl := Label.new()
 	ttl.text = "FIELD ORDERS"
-	ttl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ttl.tooltip_text = "战地任务单 · by " + MOD_AUTHOR
 	ttl.add_theme_font_size_override("font_size", 10)
 	ttl.add_theme_color_override("font_color", Color(0.95, 0.78, 0.35, 0.96))
 	ttl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_child(ttl)
+
+	var auth_tag := Label.new()
+	auth_tag.text = "by " + MOD_AUTHOR
+	auth_tag.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	auth_tag.add_theme_font_size_override("font_size", 8)
+	auth_tag.add_theme_color_override("font_color", Color(0.56, 0.64, 0.72, 0.78))
+	auth_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(auth_tag)
 
 	_auth_btn = hud.call("_make_chip_btn", "单机", "点击切换【纯观战只读锁】（联机客机固定只读）", false, _toggle_spectate_lock) as Button
 	bar.add_child(_auth_btn)

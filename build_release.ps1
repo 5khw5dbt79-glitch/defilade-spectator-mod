@@ -1,4 +1,5 @@
 ﻿# Defilade 观战指挥 Mod - 双版本（整合版 + 纯净版）打包与 manifest 生成脚本
+# 作者：RyanGevin
 param(
     [string]$ConfigPath = "",
     [ValidateSet("All", "Bundle", "Pure")]
@@ -24,6 +25,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $srcDir 'Defilade.exe') -PathType Le
 }
 
 $ver = [string]$cfg.version
+$author = if ($cfg.author) { [string]$cfg.author } else { 'RyanGevin' }
 $now = Get-Date
 $buildStamp = $now.ToString('yyyy-MM-dd HH:mm')
 $releasedAt = $now.ToString('yyyy-MM-ddTHH:mm:sszzz')
@@ -164,6 +166,7 @@ function Build-EditionPackage([hashtable]$Spec) {
 
     $specInstObj = [ordered]@{
         mod_name     = $modTitle
+        author       = $author
         edition      = $mode
         version      = $ver
         build_stamp  = $buildStamp
@@ -181,7 +184,7 @@ function Build-EditionPackage([hashtable]$Spec) {
     $installCmd = @(
         '@echo off',
         'chcp 65001 >nul',
-        "title $modTitle - Install",
+        "title $modTitle by $author - Install",
         'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\install_mod.ps1" -Action Install',
         'pause'
     ) -join $crlf
@@ -190,7 +193,7 @@ function Build-EditionPackage([hashtable]$Spec) {
     $uninstallTopCmd = @(
         '@echo off',
         'chcp 65001 >nul',
-        "title $modTitle - Uninstall",
+        "title $modTitle by $author - Uninstall",
         'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\install_mod.ps1" -Action Uninstall',
         'pause'
     ) -join $crlf
@@ -199,7 +202,7 @@ function Build-EditionPackage([hashtable]$Spec) {
     $uninstallInGameCmd = @(
         '@echo off',
         'chcp 65001 >nul',
-        "title $modTitle - Uninstall",
+        "title $modTitle by $author - Uninstall",
         'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Defilade-spectator\install_mod.ps1" -Action Uninstall -GameDir "%~dp0."',
         'pause'
     ) -join $crlf
@@ -209,7 +212,7 @@ function Build-EditionPackage([hashtable]$Spec) {
         $updateTopCmd = @(
             '@echo off',
             'chcp 65001 >nul',
-            "title $modTitle - Update",
+            "title $modTitle by $author - Update",
             'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\mod_files\Defilade-spectator\spec_updater.ps1"',
             'pause'
         ) -join $crlf
@@ -218,7 +221,7 @@ function Build-EditionPackage([hashtable]$Spec) {
         $updateInGameCmd = @(
             '@echo off',
             'chcp 65001 >nul',
-            "title $modTitle - Update",
+            "title $modTitle by $author - Update",
             'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Defilade-spectator\spec_updater.ps1" -GameDir "%~dp0."',
             'pause'
         ) -join $crlf
@@ -228,7 +231,7 @@ function Build-EditionPackage([hashtable]$Spec) {
     if ($isPure) {
         $readmeLines = @(
             "============================================================",
-            "  $modTitle ($ver)  适用游戏版本: $($cfg.game_version)",
+            "  $modTitle ($ver) by $author  适用游戏版本: $($cfg.game_version)",
             "============================================================",
             "",
             "【版本定位：纯净版】",
@@ -254,7 +257,7 @@ function Build-EditionPackage([hashtable]$Spec) {
     } else {
         $readmeLines = @(
             "============================================================",
-            "  $modTitle ($ver)  适用游戏版本: $($cfg.game_version)",
+            "  $modTitle ($ver) by $author  适用游戏版本: $($cfg.game_version)",
             "============================================================",
             "",
             "【版本定位：整合版】",
@@ -346,6 +349,7 @@ if ($Edition -ne 'All' -and (Test-Path -LiteralPath $mfPath -PathType Leaf)) {
 
 $manifestObj = [ordered]@{
     mod_name     = [string]$cfg.mod_name
+    author       = $author
     version      = $ver
     build_stamp  = $buildStamp
     released_at  = $releasedAt

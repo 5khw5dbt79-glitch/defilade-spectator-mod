@@ -1,4 +1,5 @@
 ﻿# Defilade 观战指挥整合包 - 独立在线更新器 (GitHub Releases + jsDelivr CDN + 国内加速镜像 + SHA-256 校验)
+# 作者：RyanGevin
 # 退出码:
 #   0 = 已更新成功，或当前已是最新版本
 #   2 = 未配置仓库地址 / 离线或网络不可达 / 仅检查发现有新版但未确认
@@ -295,7 +296,7 @@ try {
     $tmpDir = Join-Path $tempBase ('defilade-spec-upd-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
     try {
-        Write-Host '正在检查观战指挥 Mod 最新版本……' -ForegroundColor Cyan
+        Write-Host '正在检查观战指挥 Mod 最新版本 (by RyanGevin)……' -ForegroundColor Cyan
         $mfPath = Join-Path $tmpDir $manifestName
         if (-not (Download-WithMirrors $cfg $manifestName $mfPath $false)) {
             Write-Host '  [提示] 无法连接到更新服务器（可能离线或网络受限）。' -ForegroundColor Yellow
