@@ -443,7 +443,7 @@ func _stake_fire_trench(team: int, mid2: Vector2, y_ref: float, f2: Vector2, len
 
 
 func _order_squad_dig(sn: Node, work_at: Vector3) -> bool:
-	if _ch == null or not is_instance_valid(sn):
+	if _ch == null or not is_instance_valid(sn) or bool(sn.get("player")):
 		return false
 	var mems: Variant = _ch.call("_members_of", sn)
 	var live_v: Variant = _ch.call("_live", mems) if mems is Array else []

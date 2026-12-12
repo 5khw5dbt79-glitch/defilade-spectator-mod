@@ -1,7 +1,7 @@
 {
   "mod_name": "Defilade 观战指挥整合包",
   "author": "RyanGevin",
-  "version": "v3.0.2",
+  "version": "v3.0.3",
   "game_version": "v0.1.212",
   "repo": "5khw5dbt79-glitch/defilade-spectator-mod",
   "release_tag": "latest",
@@ -11,9 +11,9 @@
   "zip_prefix": "Defilade-Spectator-ModPack",
   "source_game_dir": "D:\\steam\\steamapps\\common\\Defilade Demo",
   "changelog": [
-    "新增 RyanGevin 屏幕左下角常驻半透明水印（独立 CanvasLayer layer=58，不拦截点击、不随 F7/F6 丢失）与全套面板署名（FIELD ORDERS / COMMAND RADIO / UI 面板开关 / 指挥官世系图 / 战局结算 / 底部提示条）及安装器/更新器/打包清单作者署名",
-    "修复玩家任务单（Field Orders）控制玩家队伍失效：command_chain 仅对任务单主动托管的排放行 sq.player 锁并保持 PRIO_PLAYER 抗劫持同步；未受托的自操班组仍保持玩家手操不被干涉，修正小地图右键据点优先级与任务单提示显示",
-    "修复重开对局/从菜单切入战局不重置导致的开局锁原地：监测 Game.arena 重建与 _menu_backdrop 切换自动触发 reset_match()，同步以局内相对时间 (_match_t0) 判定开局保护并加上开局 45 秒背水一战保护窗",
-    "修复开局多排任务分配扎堆与原地呆站：清理 refresh_chain 与 assign 中的阵亡空班占位，统计活跃排已认领据点避免新排全部挤在同一面旗，补齐 SMOKE 首帧前推与 RESERVE 开局跟进"
+    "修复 AI 指挥链与玩家直操指令冲突：_sync_hijacked_squads、_tick_watchdog 与 fortification_mgr._order_squad_dig 严格跳过玩家直操班 (sq.player==true)，_auto_plan 跳过全员玩家直操排，背水一战 (_enter_last_stand / _enforce_last_stand) 尊重玩家任务单 (_is_field_ordered / _manual) 不再强行覆写",
+    "优化 3D 战场与热键防误触：3D 战场快捷指令环改为必须按住 Shift+右键 且经 can_issue_orders() 权限校验才弹出，释放普通右键给原版镜头与部队手操；小地图无权不弹只读弹窗；新增 _ui_hotkey_blocked() 在输入框聚焦或暂停/战前菜单打开时屏蔽单键快捷键",
+    "修复弱势方/非征服模式 AI 劣势判定与预算锁死：_conq() 优先直连 SupplyNet.rts_conquest，无票数模式新增 _is_behind_no_tickets / _no_ticket_ls_crisis 按据点差+存活兵力兜底，收紧 _try_heli_budget (men_cnt<30) 与特种兵/高价单位采购门槛避免劣势方经济锁死",
+    "深度性能优化：修复 dialogue_manager._live_units() 误清 _sig_hooked/_sig_queue 及空表跳过 TTL 缓存的缺陷；非征服模式 _conq() 拉长 20s 复查间隔避免每 5s 全树 find_children 扫描；spectator_hud 新增 _ol_mesh_cache 描边网格缓存、原地 _prune_unit_arr() 消除高频闭包并将绘制/小地图拾取热路径改为 _veh_set/_red_set O(1) 查表"
   ]
 }

@@ -1674,15 +1674,12 @@ func _fill(u: Node, text: String) -> String:
 
 
 func _live_units() -> Array:
-	if _t - _live_at < 1.0 and not _live_cache.is_empty():
+	if _t - _live_at < 1.0:
 		return _live_cache
-	# 注意：这里绝对不能清 _team_mem。本函数每秒被模板/寻敌调用刷新，
-	# 一旦在此清空，「全队最近 20 句不重复」会每秒失效一次，形同没有。
-	# _team_mem 只由 reset() 负责清理。
+	# 注意：这里绝对不能清 _team_mem、_sig_hooked 或 _sig_queue。
+	# 它们只应由 reset() 清理，否则每秒清空会导致反复重挂信号并丢弃待出队战斗事件。
 	_team_c.clear()
 	_ne_cache.clear()
-	_sig_hooked.clear()
-	_sig_queue.clear()
 	_mate_cache.clear()
 	var out: Array = []
 	for k in _prof.keys():

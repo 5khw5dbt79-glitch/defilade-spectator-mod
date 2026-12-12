@@ -15,12 +15,18 @@
 
 ## 快速安装（玩家使用）
 1. 前往 Releases 或仓库 [`dist/`](./dist) 目录下载对应版本：
-   - **整合版**：`Defilade-Spectator-ModPack-v3.0.2.zip`（含汉化 + 联机解锁 + 倍速条 + 观战指挥）
-   - **纯净版**：`Defilade-Spectator-Pure-v3.0.2.zip`（仅含观战 HUD、AI 指挥链、筑垒与无线电对话，保留英文原版界面与规则）
+   - **整合版**：`Defilade-Spectator-ModPack-v3.0.3.zip`（含汉化 + 联机解锁 + 倍速条 + 观战指挥）
+   - **纯净版**：`Defilade-Spectator-Pure-v3.0.3.zip`（仅含观战 HUD、AI 指挥链、筑垒与无线电对话，保留英文原版界面与规则）
 2. 将压缩包**解压到任意文件夹**（无需提前放进游戏目录）。
 3. 双击运行 **`一键安装mod.cmd`**：
    - 自动扫描 Steam 游戏目录，自动备份原版 `Defilade.pck` 为 `Defilade.original.pck` 并部署全部 Mod。
 4. 直接从 Steam 启动 **Defilade Demo** 即可生效。
+
+## 最新更新说明（v3.0.3）
+- **AI 与玩家指令冲突修复**：`_sync_hijacked_squads`、`_tick_watchdog`、`fortification_mgr._order_squad_dig` 严格跳过玩家直操班（`sq.player == true`）；`_auto_plan` 跳过全员玩家直操排；背水一战（`_enter_last_stand` / `_enforce_last_stand`）全面尊重玩家任务单（`_is_field_ordered` / `_manual`），不再强行覆写。
+- **操作防误触优化**：3D 战场快捷指令环改为必须 **`Shift + 右键`** 且通过 `can_issue_orders()` 权限校验才弹出，普通右键完整交还原版镜头拖拽与部队手操；小地图无权时不弹只读弹窗；新增 `_ui_hotkey_blocked()`，在输入框聚焦或暂停/战前菜单打开时拦截单键快捷键。
+- **弱势方 / 非征服模式平衡修复**：`_conq()` 优先直连 `SupplyNet.rts_conquest`；无票数模式新增 `_is_behind_no_tickets` / `_no_ticket_ls_crisis` 按据点差 + 存活兵力比例兜底；收紧 `_try_heli_budget`（`men_cnt < 30`）与特种兵/高价单位门槛，防止劣势方预算被锁死。
+- **热路径性能优化**：修复 `dialogue_manager._live_units()` 每秒误清 `_sig_hooked` / `_sig_queue` 与空表跳过 TTL 缓存问题；非征服模式 `_conq()` 20s 退避避免每 5s 全树扫描；`spectator_hud` 新增 `_ol_mesh_cache` 描边网格缓存、无闭包 `_prune_unit_arr()` 与 `_veh_set`/`_red_set` O(1) 查表。
 
 ## 在线更新与卸载
 - **检查在线更新**：双击游戏根目录下的 **`检查Mod更新.cmd`**，将自动通过 GitHub Releases / jsDelivr CDN / 加速镜像获取 [`dist/spec_manifest.json`](./dist/spec_manifest.json)，校验 SHA-256 后自动升级并保留本地配置。

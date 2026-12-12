@@ -297,6 +297,7 @@ var _ol_shader: Shader = null
 var _ol_mats := {}          # key -> ShaderMaterial
 var _ol_unit_state := {}    # uid -> state string ("b"/"r"/"bs"/"rs"/"0")
 var _ol_applied := {}       # mi_id -> {"mi": MeshInstance3D, "mat": Material, "prev": Material}
+var _ol_mesh_cache := {}    # uid -> Array[MeshInstance3D]（避免重复全子树 find_children）
 # 战略层：战壕 / 补给线 / FOB / 哨站（6 秒刷新，全部只读）
 const STRAT_REFRESH := 6.0
 var _strat_at := -99.0
@@ -927,6 +928,24 @@ func _input(event: InputEvent) -> void:
 				return
 
 
+func _ui_hotkey_blocked() -> bool:
+	var vp := get_viewport()
+	if vp != null:
+		var fo := vp.gui_get_focus_owner()
+		if fo is LineEdit or fo is TextEdit:
+			return true
+	if _game != null and is_instance_valid(_game):
+		for prop in ["pause_menu", "tester_menu", "menu", "army_menu", "force_menu", "loadout_menu"]:
+			var m: Variant = _game.get(prop)
+			if m == null or not is_instance_valid(m as Object):
+				continue
+			if m is CanvasItem and (m as CanvasItem).visible:
+				return true
+			if m is CanvasLayer and (m as CanvasLayer).visible:
+				return true
+	return false
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var ke := event as InputEventKey
@@ -936,10 +955,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_summary.visible = false
 			get_viewport().set_input_as_handled()
 			return
+		if ke.keycode != KEY_ESCAPE and _ui_hotkey_blocked():
+			return
 		if _toggle_lineage_key(ke):
 			get_viewport().set_input_as_handled()
 			return
-		if ke.keycode == KEY_U and _game != null:
+		if ke.keycode == KEY_U and _game != null and not ke.ctrl_pressed and not ke.alt_pressed:
 			_toggle_pane_menu()
 			get_viewport().set_input_as_handled()
 			return
@@ -1119,7 +1140,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
 			if (_sel != null or _sel_frozen) and not mb.shift_pressed:
 				_clear_sel(false)
-			elif _orders_mod != null and not _free_cam and _native_unit_view_mode() != 2:
+			elif mb.shift_pressed and _orders_mod != null and not _free_cam and _native_unit_view_mode() != 2 \
+					and bool(_orders_mod.call("can_issue_orders")):
+				# 3D 战场须按住 Shift+右键才弹任务单指令环，避免误触抢占原版右键拖镜头与手操移动
 				var rwpos: Variant = _screen_to_world(mb.position)
 				if rwpos is Vector3:
 					_orders_mod.call("show_radial", mb.position, rwpos as Vector3)
@@ -2199,9 +2222,9 @@ func _scan(full: bool) -> void:
 			if refound != null:
 				_sel = refound
 				_sel_frozen = false
-	_blue = _blue.filter(func(u): return _ok(u))
-	_red = _red.filter(func(u): return _ok(u))
-	_veh = _veh.filter(func(u): return _ok(u))
+	_prune_unit_arr(_blue)
+	_prune_unit_arr(_red)
+	_prune_unit_arr(_veh)
 	if _sel != null and not _ok(_sel):
 		if _sel_name != "" and not _last_vm.is_empty() and (_sel_pin or bool(_last_vm.get("veh", false))):
 			_sel = null
@@ -2212,6 +2235,18 @@ func _scan(full: bool) -> void:
 			_sel_name = ""
 			_sel_frozen = false
 			_sel_pin = false
+
+
+func _prune_unit_arr(arr: Array) -> void:
+	var w := 0
+	for i in arr.size():
+		var u: Variant = arr[i]
+		if _ok(u):
+			if w != i:
+				arr[w] = u
+			w += 1
+	if w < arr.size():
+		arr.resize(w)
 
 
 func _select_unit(u: Node) -> void:
@@ -8828,20 +8863,20 @@ func _paint_bubbles(c: Control) -> void:
 			return int(b.get("uid", 0)) > int(a.get("uid", 0))
 		)
 	# 班排标记：选中排长高亮全排、选中连长高亮全连指挥官与本班、其余高亮本班（Canvas 层）
-	if _marks and _sel != null and _ok(_sel) and not _veh.has(_sel):
+	if _marks and _sel != null and _ok(_sel) and not _veh_set.has(_sel):
 		var sel_duty := String(_duty.get(_sel.get_instance_id(), ""))
 		var marked: Array = []
 		if sel_duty == "排长":
 			var cs_p := _callsign_of(_sel)
 			var pi_p := int(cs_p / PLAT_SIZE) if cs_p >= 0 else 0
-			var team_arr := _red if _red.has(_sel) else _blue
+			var team_arr := _red if _red_set.has(_sel) else _blue
 			for tm_u in team_arr:
 				if _ok(tm_u) and _is_live(tm_u):
 					var cs2 := _callsign_of(tm_u)
 					if cs2 >= 0 and int(cs2 / PLAT_SIZE) == pi_p:
 						marked.append(tm_u)
 		elif sel_duty == "连长":
-			var team_arr2 := _red if _red.has(_sel) else _blue
+			var team_arr2 := _red if _red_set.has(_sel) else _blue
 			var sqm_co := _squad_node_of(_sel)
 			for tm_u2 in team_arr2:
 				if not _ok(tm_u2) or not _is_live(tm_u2):
@@ -9297,6 +9332,17 @@ func _unit_outline_meshes(u: Node, is_veh: bool) -> Array:
 	var out: Array = []
 	if u == null or not is_instance_valid(u):
 		return out
+	var uid := u.get_instance_id()
+	var cached: Variant = _ol_mesh_cache.get(uid)
+	if cached is Array:
+		var live_m: Array = []
+		for cm in (cached as Array):
+			if cm != null and is_instance_valid(cm as Object):
+				live_m.append(cm)
+		if live_m.size() == (cached as Array).size():
+			return live_m
+		_ol_mesh_cache[uid] = live_m
+		return live_m
 	var ring_v: Variant = u.get("_ring")
 	var contact_v: Variant = u.get("_contact")
 	for m in u.find_children("*", "MeshInstance3D", true, false):
@@ -9317,6 +9363,7 @@ func _unit_outline_meshes(u: Node, is_veh: bool) -> Array:
 		if is_veh and (mnm.contains("flame") or mnm.contains("fire") or mnm.contains("track_mark")):
 			continue
 		out.append(mi)
+	_ol_mesh_cache[uid] = out
 	return out
 
 
@@ -9335,6 +9382,7 @@ func _restore_uid_outline(uid: int) -> void:
 		dead_keys.append(k)
 	for k in dead_keys:
 		_ol_applied.erase(k)
+	_ol_mesh_cache.erase(uid)
 
 
 func _clear_outlines() -> void:
@@ -9348,6 +9396,7 @@ func _clear_outlines() -> void:
 				mi.material_overlay = rec.get("prev", null)
 	_ol_applied.clear()
 	_ol_unit_state.clear()
+	_ol_mesh_cache.clear()
 
 
 func _tick_outlines() -> void:
@@ -10334,7 +10383,7 @@ func _minimap_input(c: Control, ev: InputEvent) -> void:
 				return
 			var frame_s := Rect2(14.0, 14.0, c.size.x - 28.0, c.size.y - 28.0)
 			var wb_s := _world_bounds()
-			if _orders_mod != null:
+			if _orders_mod != null and bool(_orders_mod.call("can_issue_orders")):
 				if mb.shift_pressed:
 					var wpt_s := _map_to_world(mb.position, frame_s, wb_s)
 					_orders_mod.call("show_radial", c.global_position + mb.position, wpt_s)
@@ -10376,11 +10425,12 @@ func _minimap_pick(pos: Vector2, c: Control) -> void:
 	for u in cand:
 		if not _ok(u) or not (u is Node3D):
 			continue
-		if _veh.has(u) and _flag(u, "dressing"):
+		var is_v_pick := _veh_set.has(u)
+		if is_v_pick and _flag(u, "dressing"):
 			continue
 		var sp := _to_map((u as Node3D).global_position, frame, wb)
 		var d := sp.distance_to(pos)
-		if _veh.has(u):
+		if is_v_pick:
 			d *= 0.85
 			if _flag(u, "dead") or _num(u, "hp", 1.0) <= 0.0:
 				d += 10.0
@@ -10390,7 +10440,7 @@ func _minimap_pick(pos: Vector2, c: Control) -> void:
 			bd = d
 			best = u
 	if best == null:
-		if _orders_mod != null:
+		if _orders_mod != null and bool(_orders_mod.call("can_issue_orders")):
 			var wpt_r := _map_to_world(pos, frame, wb)
 			_orders_mod.call("show_radial", c.global_position + pos, wpt_r)
 		else:

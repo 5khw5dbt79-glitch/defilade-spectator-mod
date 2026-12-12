@@ -384,6 +384,10 @@ func handle_pick_world(world_pos: Vector3, pt_label: String = "") -> bool:
 	return true
 
 
+func can_issue_orders() -> bool:
+	return bool(_auth_info().get("allowed", false))
+
+
 func radial_visible() -> bool:
 	return _radial != null and is_instance_valid(_radial) and _radial.visible
 

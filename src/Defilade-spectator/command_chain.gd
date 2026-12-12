@@ -1386,6 +1386,14 @@ func _auto_plan() -> void:
 			var bucket: Array = (pls[pi] as Dictionary).get("squads", [])
 			if bucket.is_empty():
 				continue
+			# 全员均为玩家直操且未下任务单的排：完全交给原版玩家微操，不做 AI 规划与医护抽离
+			var has_ai_sq := false
+			for sq_chk in bucket:
+				if is_instance_valid(sq_chk) and _has_live(sq_chk) and not bool((sq_chk as Node).get("player")):
+					has_ai_sq = true
+					break
+			if not has_ai_sq:
+				continue
 			# 开局 30 秒内或仅剩 <=2 班时不做后方医疗抽离，避免正面直接断兵
 			if t >= 30.0 and bucket.size() >= 3:
 				var med_sent := 0
@@ -3386,7 +3394,8 @@ func _sync_hijacked_squads() -> void:
 			if not is_instance_valid(sq_v) or not _has_live(sq_v):
 				continue
 			var sn := sq_v as Node
-			if (not field_ord and bool(sn.get("player"))) or _is_med_resting(sn):
+			# 原版 RtsCommander 不会劫持 sq.player==true 的玩家班，任何指令变更均为玩家手操，严禁回拉覆盖
+			if bool(sn.get("player")) or _is_med_resting(sn):
 				continue
 			if fm != null and bool(fm.call("is_digging_protected", p, sn)):
 				continue
@@ -4617,12 +4626,11 @@ func _tick_watchdog() -> void:
 	for team in [0, 1]:
 		for pi in platoon_ids(team):
 			var p := _pl(team, int(pi))
-			var wd_field := _is_field_ordered(team, int(pi))
 			for sq_v in platoon_squads(team, int(pi)):
 				if not is_instance_valid(sq_v) or not _has_live(sq_v):
 					continue
-				if not wd_field and bool(_get(sq_v, "player")):
-					continue                      # 玩家手操的不碰（任务单托管排除外）
+				if bool(_get(sq_v, "player")):
+					continue                      # 玩家直操班绝不由防卡死看门狗强推
 				var sq := sq_v as Node
 				var sid := sq.get_instance_id()
 				var pos := _node_pos(sq)
@@ -4876,17 +4884,26 @@ func _all_flags_lost(team: int) -> bool:
 	return true
 
 
+## 非征服模式 / 拿不到 tickets 节点时，开局 60s 后若全旗尽失且兵力不及敌方 40% 也触发残局冲锋危机
+func _no_ticket_ls_crisis(team: int, flags_lost: bool) -> bool:
+	if (t - _match_t0) < 60.0 or not flags_lost:
+		return false
+	var my_men := _alive_team(team)
+	var en_men := _alive_team(1 - team)
+	return my_men > 0 and en_men >= 15 and float(my_men) <= float(en_men) * 0.40
+
+
 ## 残局票数危机：本方票数跌破 LS_TICKET_LOW 且大劣势并伴随全点失守/票数见底
 func _ticket_ls_crisis(team: int, flags_lost: bool) -> bool:
 	var cq := _conq()
 	if cq == null:
-		return false
+		return _no_ticket_ls_crisis(team, flags_lost)
 	var tk: Variant = cq.get("tickets")
 	var tv := typeof(tk)
 	if tv != TYPE_ARRAY and tv != TYPE_PACKED_INT32_ARRAY and tv != TYPE_PACKED_FLOAT32_ARRAY and tv != TYPE_PACKED_INT64_ARRAY:
-		return false
+		return _no_ticket_ls_crisis(team, flags_lost)
 	if tk.size() < 2:
-		return false
+		return _no_ticket_ls_crisis(team, flags_lost)
 	var my_t := float(tk[team])
 	var en_t := float(tk[1 - team])
 	# 同时读取原版 RtsConquest.bleed（每秒失血率）：劣势掉血过快时提前进入抢点危机
@@ -4952,6 +4969,8 @@ func _enter_last_stand(team: int, doomed: bool) -> void:
 	var fm_ls := _fort_mgr()
 	if mode == "charge" and fm_ls != null:
 		for pi_ls in platoon_ids(team):
+			if _is_field_ordered(team, int(pi_ls)):
+				continue
 			fm_ls.call("clear_platoon_build_orders", _pl(team, int(pi_ls)))
 	_diag["last_stand"] += 1
 	print("[chain] last stand team=%d mode=%s doomed=%s" % [team, mode, str(doomed)])
@@ -4971,8 +4990,11 @@ func _enforce_last_stand(team: int, centre: Vector3) -> void:
 		anchor = centre
 	var i := 0
 	for pi in platoon_ids(team):
-		var p := _pl(team, int(pi))
-		for sq in platoon_squads(team, int(pi)):
+		var pi_i := int(pi)
+		if _is_field_ordered(team, pi_i) or float(_manual.get("%d_%d" % [team, pi_i], 0.0)) > t:
+			continue
+		var p := _pl(team, pi_i)
+		for sq in platoon_squads(team, pi_i):
 			if not is_instance_valid(sq) or not _has_live(sq):
 				continue
 			if bool(sq.get("player")):
@@ -5267,7 +5289,18 @@ func _conq() -> Node:
 	if t < _conq_at:
 		return null
 	_conq_at = t + 5.0
-	# 自己找不到时才问 HUD（HUD 的取票链路实测通）；不要把这个查询放前面，太贵
+	# 优先走 SupplyNet.rts_conquest 原生直连（RtsConquest 通常挂在 Supply 节点下）
+	var sn := _supply_net()
+	if sn != null:
+		var scv: Variant = sn.get("rts_conquest")
+		if scv is Node and is_instance_valid(scv as Object):
+			_conq_ref = scv as Node
+			return _conq_ref
+		# 非征服/沙盒模式：SupplyNet 已就绪且开局 >20s 仍无 rts_conquest，拉长复查间隔避免每 5s 全树扫节点
+		if (t - _match_t0) > 20.0:
+			_conq_at = t + 20.0
+			return null
+	# 其次问 HUD（HUD 的取票链路实测通）
 	var root := get_tree().root
 	if root.has_meta("spec_hud"):
 		var hud: Variant = root.get_meta("spec_hud")
@@ -5284,8 +5317,12 @@ func _conq() -> Node:
 		_conq_ref = cv as Node
 		return _conq_ref
 	_conq_ref = _find_script_node(g, "rts_conquest.gd")
+	if _conq_ref == null and sn != null:
+		_conq_ref = _find_script_node(sn, "rts_conquest.gd")
 	if _conq_ref == null:
 		_conq_ref = _find_tickets_node(g)
+	if _conq_ref == null and sn != null:
+		_conq_ref = _find_tickets_node(sn)
 	return _conq_ref
 
 
@@ -5322,6 +5359,38 @@ func _find_tickets_node(root: Node) -> Node:
 var _behind_cache := {}   # "team:diff" -> {"v": bool, "at": t}
 
 
+func _is_behind_no_tickets(team: int, diff: float, key: String) -> bool:
+	# 非征服模式 / 拿不到 tickets 时，开局 30s 后改按据点归属差 + 活兵力比例兜底判定劣势
+	if (t - _match_t0) < 30.0:
+		_behind_cache[key] = {"v": false, "at": t}
+		return false
+	var my_flags := 0
+	var en_flags := 0
+	for pv in _post_views():
+		if bool((pv as Dictionary).get("dead", false)):
+			continue
+		var ft := int((pv as Dictionary).get("team", -2))
+		if ft == team:
+			my_flags += 1
+		elif ft == 1 - team:
+			en_flags += 1
+	var my_men := _alive_team(team)
+	var en_men := _alive_team(1 - team)
+	var v := false
+	if diff >= TICKET_URGENT_DIFF:
+		# 紧急抢点线：据点落后 >=2 面，或少旗且兵力不及敌方 65%，或兵力跌破敌方 55%
+		v = (en_flags >= my_flags + 2) \
+			or (en_flags > my_flags and en_men >= 8 and my_men > 0 and float(my_men) < float(en_men) * 0.65) \
+			or (en_men >= 12 and my_men > 0 and float(my_men) < float(en_men) * 0.55)
+	else:
+		# 轻度劣势线：据点落后 >=2 面，或少旗且兵力少于敌方，或兵力不足敌方 70%
+		v = (en_flags >= my_flags + 2) \
+			or (en_flags > my_flags and my_men < en_men) \
+			or (en_men >= 10 and my_men > 0 and float(my_men) < float(en_men) * 0.70)
+	_behind_cache[key] = {"v": v, "at": t}
+	return v
+
+
 func _is_behind(team: int, diff: float = TICKET_URGENT_DIFF) -> bool:
 	var key := "%d:%.1f" % [team, diff]
 	var bc: Variant = _behind_cache.get(key)
@@ -5329,14 +5398,13 @@ func _is_behind(team: int, diff: float = TICKET_URGENT_DIFF) -> bool:
 		return bool((bc as Dictionary)["v"])
 	var cq := _conq()
 	if cq == null:
-		_behind_cache[key] = {"v": false, "at": t}
-		return false
+		return _is_behind_no_tickets(team, diff, key)
 	var tk: Variant = cq.get("tickets")
 	var tv := typeof(tk)
 	if tv != TYPE_ARRAY and tv != TYPE_PACKED_INT32_ARRAY and tv != TYPE_PACKED_FLOAT32_ARRAY and tv != TYPE_PACKED_INT64_ARRAY:
-		return false
+		return _is_behind_no_tickets(team, diff, key)
 	if tk.size() < 2:
-		return false
+		return _is_behind_no_tickets(team, diff, key)
 	var my_t := float(tk[team])
 	var en_t := float(tk[1 - team])
 	# 票数从 150 往下掉：落后者我方剩余 <= TICKET_PANIC_LOW(48) 且比敌少 >= 8 票，或失血率显著劣势且已落后 >= 5 票即触发抢点
@@ -5560,6 +5628,9 @@ func _tick_ai_recruit() -> void:
 		# 0) 前线 FOB 不足 3 座时按原生 _best_site + _start_base 向前扩展
 		if _try_expand_fob(tm, rc, net, pers, bal, base_cnt):
 			continue
+		# 兵力不足或处于劣势/背水期：把预算留给原版补充常规步兵与反坦力量，避免花 2310 强买特种兵/高价单位
+		if men_cnt < 24 or _is_behind(tm, 5.0) or bool(_ls_on.get(tm, false)):
+			continue
 		if not rc.has_method("_can_produce"):
 			continue
 		var cands: Array = []
@@ -5611,7 +5682,7 @@ func _tick_ai_recruit() -> void:
 
 ## 直升机攒钱锁 + 停机坪（FAC_HELIPAD=3）/科研站（FAC_RESEARCH=2）建造与下单
 func _try_heli_budget(tm: int, rc: Node, net: Node, pers: Variant, bal: float, men_cnt: int, pads: int, ac: int) -> bool:
-	if men_cnt < 16 or ac > 0:
+	if men_cnt < 30 or ac > 0 or _is_behind(tm, 5.0) or bool(_ls_on.get(tm, false)):
 		_saving_for_heli[tm] = false
 		return false
 	var may_pad := rc.has_method("_may_build") and bool(rc.call("_may_build", tm, FAC_HELIPAD))
