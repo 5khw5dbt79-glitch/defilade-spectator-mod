@@ -1,8 +1,8 @@
-﻿# Defilade 观战指挥 Mod - 双版本（整合版 + 纯净版）打包与 manifest 生成脚本
+﻿# Defilade 正式版 v0.1.250 Mod - 双版本（完整整合包 + 老兵档案独立版）一键打包与 manifest 生成脚本
 # 作者：RyanGevin
 param(
     [string]$ConfigPath = "",
-    [ValidateSet("All", "Bundle", "Pure")]
+    [ValidateSet("All", "Bundle", "Veterans")]
     [string]$Edition = "All"
 )
 
@@ -19,9 +19,10 @@ if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
 }
 
 $cfg = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$srcDir = [string]$cfg.source_game_dir
-if (-not (Test-Path -LiteralPath (Join-Path $srcDir 'Defilade.exe') -PathType Leaf)) {
-    throw ('找不到源游戏目录或 Defilade.exe：' + $srcDir)
+$gameRoot = [string]$cfg.source_game_dir
+$specSrc = Join-Path $gameRoot 'Spectator'
+if (-not (Test-Path -LiteralPath (Join-Path $specSrc 'Defilade-spectator\bootstrap.gd') -PathType Leaf)) {
+    throw ('找不到正式版 Spectator 源目录或 bootstrap.gd：' + $specSrc)
 }
 
 $ver = [string]$cfg.version
@@ -36,8 +37,12 @@ if (-not (Test-Path -LiteralPath $distDir -PathType Container)) {
 }
 
 $srcInstaller = Join-Path $packRoot 'payload\install_mod.ps1'
+$srcUpdater   = Join-Path $packRoot 'src\Defilade-spectator\spec_updater.ps1'
 if (-not (Test-Path -LiteralPath $srcInstaller -PathType Leaf)) {
     throw ('缺少安装脚本：' + $srcInstaller)
+}
+if (-not (Test-Path -LiteralPath $srcUpdater -PathType Leaf)) {
+    throw ('缺少更新脚本：' + $srcUpdater)
 }
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -74,8 +79,8 @@ function Copy-FilteredTree([string]$FromDir, [string]$ToDir, [string[]]$ExcludeN
 }
 
 function Build-EditionPackage([hashtable]$Spec) {
-    $mode       = [string]$Spec.mode        # 'bundle' | 'pure'
-    $isPure     = ($mode -eq 'pure')
+    $mode       = [string]$Spec.mode        # 'bundle' | 'veterans'
+    $isVet      = ($mode -eq 'veterans')
     $modTitle   = [string]$Spec.mod_name
     $pkgKey     = [string]$Spec.package_key
     $zipPrefix  = [string]$Spec.zip_prefix
@@ -84,59 +89,60 @@ function Build-EditionPackage([hashtable]$Spec) {
     $modDest    = Join-Path $staging 'payload\mod_files'
 
     Write-Host ''
-    Write-Host ("=== 开始构建 [$modTitle] ($zipName) ===" ) -ForegroundColor Magenta
+    Write-Host ("=== 开始构建 [$modTitle] ($zipName) ===") -ForegroundColor Magenta
     Write-Host ('[1/5] 清理构建目录：' + $staging) -ForegroundColor Cyan
     if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
     New-Item -ItemType Directory -Path $modDest -Force | Out-Null
 
     Copy-Item -LiteralPath $srcInstaller -Destination (Join-Path $staging 'payload\install_mod.ps1') -Force
 
-    Write-Host '[2/5] 复制对应版本模块文件……' -ForegroundColor Cyan
-    $excludeNames = @('probe.on', 'dump.on', '.installed_files.json', 'desktop.ini', 'Thumbs.db')
+    Write-Host '[2/5] 复制对应版本模块文件（不含任何原版 exe/dll/pck）……' -ForegroundColor Cyan
+    $excludeNames = @('probe.on', 'dump.on', 'veterans_only.on', '.installed_files.json', 'desktop.ini', 'Thumbs.db')
 
-    if ($isPure) {
-        # 纯净版：仅 Defilade-spectator + 最小引导（bootstrap.gd + boot_cover.png + .godot + addons + project.*）
-        Copy-FilteredTree (Join-Path $srcDir 'Defilade-spectator') (Join-Path $modDest 'Defilade-spectator') $excludeNames
-        Copy-FilteredTree (Join-Path $srcDir '.godot') (Join-Path $modDest '.godot') $excludeNames
-        Copy-FilteredTree (Join-Path $srcDir 'addons') (Join-Path $modDest 'addons') $excludeNames
-
-        # 从纯净版 .godot/global_script_class_cache.cfg 移除未随包的 ZhUtil 声明
-        $clsCache = Join-Path $modDest '.godot\global_script_class_cache.cfg'
-        if (Test-Path -LiteralPath $clsCache -PathType Leaf) {
-            $rawCls = [IO.File]::ReadAllText($clsCache, $utf8NoBom)
-            $cleanCls = [regex]::Replace($rawCls, ',\s*\{[^}]*"res://Defilade-zh-CN/zh_util\.gd"[^}]*\}', '')
-            [IO.File]::WriteAllText($clsCache, $cleanCls, $utf8NoBom)
+    # 共享最小启动引导（.godot + addons + project.binary + project.godot）
+    Copy-FilteredTree (Join-Path $specSrc '.godot') (Join-Path $modDest '.godot') $excludeNames
+    Copy-FilteredTree (Join-Path $specSrc 'addons') (Join-Path $modDest 'addons') $excludeNames
+    foreach ($rf in @('project.binary', 'project.godot')) {
+        $rfp = Join-Path $specSrc $rf
+        if (-not (Test-Path -LiteralPath $rfp -PathType Leaf)) {
+            throw ('缺少必须引导文件：' + $rfp)
         }
+        Copy-Item -LiteralPath $rfp -Destination (Join-Path $modDest $rf) -Force
+    }
 
-        # 仅保留最小引导（autoload 指向 res://Defilade-zh-CN/bootstrap.gd，boot_splash 指向 boot_cover.png）
-        $bootDestDir = Join-Path $modDest 'Defilade-zh-CN'
-        New-Item -ItemType Directory -Path $bootDestDir -Force | Out-Null
-        foreach ($bootFile in @('bootstrap.gd', 'boot_cover.png')) {
-            $bfPath = Join-Path $srcDir ('Defilade-zh-CN\' + $bootFile)
-            if (-not (Test-Path -LiteralPath $bfPath -PathType Leaf)) {
-                throw ('缺少必须引导文件：' + $bfPath)
+    $specModDest = Join-Path $modDest 'Defilade-spectator'
+    New-Item -ItemType Directory -Path $specModDest -Force | Out-Null
+
+    if ($isVet) {
+        # 纯老兵档案 & 赛后战报独立版（零观战 HUD、零 AI 指挥链、零倍速悬浮条）
+        $vetFiles = @(
+            'bootstrap.gd',
+            'veteran_standalone.gd',
+            'hud_veteran_ui.gd',
+            'hud_aar_summary.gd',
+            'hud_killfeed.gd',
+            'veteran_mgr.gd',
+            'commissar_mgr.gd',
+            'map_intel.gd',
+            'commissar.cfg'
+        )
+        foreach ($vf in $vetFiles) {
+            $vfp = Join-Path $specSrc ('Defilade-spectator\' + $vf)
+            if (-not (Test-Path -LiteralPath $vfp -PathType Leaf)) {
+                throw ('缺少独立版必须文件：' + $vfp)
             }
-            Copy-Item -LiteralPath $bfPath -Destination (Join-Path $bootDestDir $bootFile) -Force
+            Copy-Item -LiteralPath $vfp -Destination (Join-Path $specModDest $vf) -Force
         }
-        $copyFiles = @('project.binary', 'project.godot')
+        [IO.File]::WriteAllText((Join-Path $specModDest 'veterans_only.on'), '1', $utf8NoBom)
     } else {
-        # 整合版：观战 + 汉化 + 联机解锁 + 倍速 + 更新提示
-        $copyDirs = @('Defilade-spectator', 'Defilade-zh-CN', 'Defilade-lan', 'Defilade-speed', 'Defilade-updater', '.godot', 'addons')
-        foreach ($d in $copyDirs) {
-            Copy-FilteredTree (Join-Path $srcDir $d) (Join-Path $modDest $d) $excludeNames
-        }
-        $copyFiles = @('project.binary', 'project.godot', '启用中文.cmd', '恢复英文.cmd', '检查更新.cmd', '检查Mod更新.cmd')
+        # 完整整合版：观战 HUD + AI 指挥链 + 工事/任务单 + 动态编制 + 19 图战区对话 + 独立老兵档案 + 赛后战报 + 倍速 + 性能监控
+        Copy-FilteredTree (Join-Path $specSrc 'Defilade-spectator') $specModDest $excludeNames
+        Copy-FilteredTree (Join-Path $specSrc 'Defilade-speed') (Join-Path $modDest 'Defilade-speed') $excludeNames
     }
 
-    foreach ($f in $copyFiles) {
-        $fp = Join-Path $srcDir $f
-        if (Test-Path -LiteralPath $fp -PathType Leaf) {
-            Copy-Item -LiteralPath $fp -Destination (Join-Path $modDest $f) -Force
-        }
-    }
-
-    # 游戏目录内保留 install_mod.ps1 与卸载脚本副本，删除原压缩包后仍可一键卸载
-    Copy-Item -LiteralPath $srcInstaller -Destination (Join-Path $modDest 'Defilade-spectator\install_mod.ps1') -Force
+    # 随包附带安装器与在线更新器副本（删掉压缩包后仍可随时卸载/更新）
+    Copy-Item -LiteralPath $srcInstaller -Destination (Join-Path $specModDest 'install_mod.ps1') -Force
+    Copy-Item -LiteralPath $srcUpdater   -Destination (Join-Path $specModDest 'spec_updater.ps1') -Force
 
     Write-Host '[3/5] 写入版本信息与在线更新配置……' -ForegroundColor Cyan
     $specCfgObj = [ordered]@{
@@ -159,7 +165,7 @@ function Build-EditionPackage([hashtable]$Spec) {
         _comment      = '支持 GitHub Releases 直连、jsDelivr CDN 与国内加速镜像在线更新。'
     }
     [IO.File]::WriteAllText(
-        (Join-Path $modDest 'Defilade-spectator\spec_update_config.json'),
+        (Join-Path $specModDest 'spec_update_config.json'),
         ($specCfgObj | ConvertTo-Json -Depth 5),
         $utf8NoBom
     )
@@ -175,17 +181,18 @@ function Build-EditionPackage([hashtable]$Spec) {
         packages     = @($pkgKey)
     }
     [IO.File]::WriteAllText(
-        (Join-Path $modDest 'Defilade-spectator\spec_installed.json'),
+        (Join-Path $specModDest 'spec_installed.json'),
         ($specInstObj | ConvertTo-Json -Depth 4),
         $utf8NoBom
     )
 
-    Write-Host '[4/5] 生成一键安装 / 卸载 / 更新入口脚本……' -ForegroundColor Cyan
+    Write-Host '[4/5] 生成纯 ASCII 头一键安装 / 卸载 / 更新入口脚本……' -ForegroundColor Cyan
+    $modeArg = if ($isVet) { 'Veterans' } else { 'Full' }
     $installCmd = @(
         '@echo off',
         'chcp 65001 >nul',
-        "title $modTitle by $author - Install",
-        'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\install_mod.ps1" -Action Install',
+        "title Defilade Mod ($ver) by $author - Install",
+        "powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File `"%~dp0payload\install_mod.ps1`" -Action Install -Mode $modeArg",
         'pause'
     ) -join $crlf
     [IO.File]::WriteAllText((Join-Path $staging '一键安装mod.cmd'), $installCmd, $utf8NoBom)
@@ -193,92 +200,72 @@ function Build-EditionPackage([hashtable]$Spec) {
     $uninstallTopCmd = @(
         '@echo off',
         'chcp 65001 >nul',
-        "title $modTitle by $author - Uninstall",
+        "title Defilade Mod ($ver) by $author - Uninstall",
         'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\install_mod.ps1" -Action Uninstall',
         'pause'
     ) -join $crlf
     [IO.File]::WriteAllText((Join-Path $staging '卸载mod.cmd'), $uninstallTopCmd, $utf8NoBom)
 
-    $uninstallInGameCmd = @(
+    $updateTopCmd = @(
         '@echo off',
         'chcp 65001 >nul',
-        "title $modTitle by $author - Uninstall",
-        'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Defilade-spectator\install_mod.ps1" -Action Uninstall -GameDir "%~dp0."',
+        "title Defilade Mod ($ver) by $author - Update",
+        'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\mod_files\Defilade-spectator\spec_updater.ps1"',
         'pause'
     ) -join $crlf
-    [IO.File]::WriteAllText((Join-Path $modDest '卸载mod.cmd'), $uninstallInGameCmd, $utf8NoBom)
+    [IO.File]::WriteAllText((Join-Path $staging '检查Mod更新.cmd'), $updateTopCmd, $utf8NoBom)
 
-    if (-not $isPure) {
-        $updateTopCmd = @(
-            '@echo off',
-            'chcp 65001 >nul',
-            "title $modTitle by $author - Update",
-            'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0payload\mod_files\Defilade-spectator\spec_updater.ps1"',
-            'pause'
-        ) -join $crlf
-        [IO.File]::WriteAllText((Join-Path $staging '检查Mod更新.cmd'), $updateTopCmd, $utf8NoBom)
-    } else {
-        $updateInGameCmd = @(
-            '@echo off',
-            'chcp 65001 >nul',
-            "title $modTitle by $author - Update",
-            'powershell.exe -STA -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Defilade-spectator\spec_updater.ps1" -GameDir "%~dp0."',
-            'pause'
-        ) -join $crlf
-        [IO.File]::WriteAllText((Join-Path $modDest '检查Mod更新.cmd'), $updateInGameCmd, $utf8NoBom)
-    }
-
-    if ($isPure) {
+    if ($isVet) {
         $readmeLines = @(
             "============================================================",
-            "  $modTitle ($ver) by $author  适用游戏版本: $($cfg.game_version)",
+            "  $modTitle ($ver) by $author  适用正式版: $($cfg.game_version)",
             "============================================================",
             "",
-            "【版本定位：纯净版】",
-            "仅包含 Defilade-spectator 核心观战、AI 指挥链与动态无线电对话（及最小启动引导）：",
-            "  - 不包含简体中文汉化补丁（保留 Steam 原版英文界面与原生文本）",
-            "  - 不包含联机与地图/阵营解锁补丁（保留 Demo 原版菜单规则）",
-            "  - 不包含外部倍速悬浮条插件（倍速使用观战 HUD 原生控制）",
+            "【版本定位：老兵档案 & 赛后战报独立版】",
+            "零观战 HUD、零 AI 指挥链、零倍速悬浮条，极致轻量化，专注老兵成长与战报体验：",
+            "  - 独立可拖动老兵服役档案窗（Alt+J）：王牌名册 / 现役老兵 / 阵亡纪念墙 / 战斗日志",
+            "  - 9 大战区 315 个地区专属中文王牌呼号（首都/工业/灰城/沙漠/渡桥/秋林/雪原/乡野/商场）",
+            "  - 实时战术击杀播报（Alt+K 切换 4 档过滤）+ 迷雾安全 3D 原版军衔徽章",
+            "  - 单机可选经验加速（1.0x/1.5x/2.5x）、老兵压制恢复加成与督战机制（commissar.cfg）",
+            "  - 优化版赛后战报（MVP 勋章 / 2-3 阵营精锐 TOP 6 / 阵亡英雄纪念 / 自动归档 battle_reports.txt）",
             "",
-            "【包含功能】",
-            "  - AI 连-排-班三级指挥链（5 套连长战术风格、落后抢点、背水一战重修、直升机调度）",
-            "  - 观战全视角 HUD、3D 贴地攻击射程圈、军衔/车组战绩卡、阵营描边、动态无线电对话",
-            "  - 3D 自由视角 (Alt+C，不占用 Steam F12 截屏) + 跟随镜头 3 层防穿墙/防钻地保护",
-            "  - 指挥官世系图面板 (Alt+L)、UI 面板选择器 (U / × 关闭 / F2 复位)",
-            "  - 顶部实时指挥条（蓝/红方切换、合兵攻点、集结、攻 A/B/C 点、援选中、交还 AI）",
-            "",
-            "【玩家安装与卸载】",
-            "1. 将本压缩包解压到任意位置（无需提前放进游戏目录）。",
-            "2. 双击运行「一键安装mod.cmd」，自动识别 Steam 游戏目录完成安装（若之前装过整合版，会自动清理多余模块）。",
-            "3. 直接从 Steam 启动 Defilade Demo 即可。",
-            "4. 如需恢复原版：运行游戏目录内或安装包里的「卸载mod.cmd」即可恢复为干净 Steam 原版。",
+            "【一键安装与使用】",
+            "1. 将本压缩包解压到任意文件夹（无需放入游戏目录）。",
+            "2. 双击「一键安装mod.cmd」，自动识别 Steam 正式版目录并备份原版 Defilade.pck -> Defilade.original.pck。",
+            "3. 直接在 Steam 点击「开始游戏」即可默认进入纯老兵档案 + 赛后战报模式（无需改启动项）。",
+            "4. 恢复原版：运行「卸载mod.cmd」即可自动还原 Defilade.original.pck -> Defilade.pck 并清理全部文件。",
             ""
         )
     } else {
         $readmeLines = @(
             "============================================================",
-            "  $modTitle ($ver) by $author  适用游戏版本: $($cfg.game_version)",
+            "  $modTitle ($ver) by $author  适用正式版: $($cfg.game_version)",
             "============================================================",
             "",
-            "【版本定位：整合版】",
-            "包含全部增强模块，解压即享完整体验：",
-            "  - 简体中文汉化 (Defilade-zh-CN)",
-            "  - 联机直连 + 地图/阵营/战争迷雾解锁 (Defilade-lan)",
-            "  - 10 档倍速悬浮条 (Defilade-speed)",
-            "  - 观战全视角 HUD + AI 指挥链 + 无线电对话 + 世系图 + 3D 自由视角与射程圈 (Defilade-spectator)",
+            "【版本定位：正式版完整整合包（安装即 Steam 直启）】",
+            "安装后直接点 Steam「开始游戏」即默认进入完整观战指挥版，也可随时一键切换纯老兵模式：",
+            "  - 默认启动：完整观战指挥 + AI指挥链 + 动态对话 + 独立老兵档案 + 赛后战报 + 倍速",
+            "  - 切换纯老兵模式.cmd / 切换完整观战模式.cmd ：一键在完整版与纯老兵轻量版间切换",
             "",
-            "【玩家使用方法】",
-            "1. 将本压缩包解压到任意位置（不需要提前放进游戏目录）。",
-            "2. 双击运行「一键安装mod.cmd」，脚本会自动识别 Steam 游戏目录并完成安装。",
-            "3. 正常从 Steam 启动 Defilade Demo 即可体验。",
-            "4. 后续升级：直接运行游戏目录内的「检查Mod更新.cmd」即可在线更新（自动校验 SHA-256）。",
-            "5. 恢复原版：运行「卸载mod.cmd」即可恢复为干净 Steam 原版。",
+            "【核心特性】",
+            "  - 全面支持 2/3 阵营（蓝方 / 红方 / 叛军）",
+            "  - 原版暖烟熏玻璃风格 HUD、RankInsignia/OfficerInsignia 军衔、任务单面板、指挥电台、3D 射程圈",
+            "  - 19 张正式版地图专属战区称号、9 大战区 315 个地区王牌呼号、动态地标/天气/王牌目击/三方混战对话",
+            "  - AI 连-排-班三级指挥链 + 动态编制演进（班→排→连→营→团）+ 据点固定工事与紧急野战筑垒",
+            "  - 独立 4 页老兵档案窗（Alt+J）+ 优化版赛后战报自动归档（asset_dump/battle_reports.txt）",
+            "  - 独立性能监测（perf_monitor.gd）+ T0-T3 FPS 动态降频 + 卡顿现场记录器（hitch_log.txt）",
+            "",
+            "【一键安装与使用】",
+            "1. 将本压缩包解压到任意文件夹（无需放入游戏目录）。",
+            "2. 双击「一键安装mod.cmd」，自动识别 Steam 正式版目录并备份原版 Defilade.pck -> Defilade.original.pck。",
+            "3. 直接在 Steam 点击「开始游戏」即默认挂载 Mod（无需改启动项、无需找 .cmd）。",
+            "4. 后续升级/卸载：运行游戏目录内「检查Mod更新.cmd」或「卸载mod.cmd」（卸载会自动还原原版 .pck）。",
             ""
         )
     }
     [IO.File]::WriteAllText((Join-Path $staging 'README使用与发布说明.txt'), ($readmeLines -join $crlf), $utf8Bom)
 
-    Write-Host ('[5/5] 打包压缩 -> ' + $zipName) -ForegroundColor Cyan
+    Write-Host ('[5/5] 打包压缩（UTF-8 EFS） -> ' + $zipName) -ForegroundColor Cyan
     $zipPath = Join-Path $distDir $zipName
     if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
     [System.IO.Compression.ZipFile]::CreateFromDirectory(
@@ -311,12 +298,12 @@ if ($Edition -eq 'All' -or $Edition -eq 'Bundle') {
         zip_prefix  = if ($cfg.zip_prefix) { [string]$cfg.zip_prefix } else { 'Defilade-Spectator-ModPack' }
     })
 }
-if ($Edition -eq 'All' -or $Edition -eq 'Pure') {
+if ($Edition -eq 'All' -or $Edition -eq 'Veterans') {
     $targets.Add(@{
-        mode        = 'pure'
-        mod_name    = 'Defilade 观战指挥纯净版'
-        package_key = 'spectator_pure'
-        zip_prefix  = 'Defilade-Spectator-Pure'
+        mode        = 'veterans'
+        mod_name    = 'Defilade 老兵档案 & 赛后战报独立版'
+        package_key = 'veterans_standalone'
+        zip_prefix  = 'Defilade-Veterans-Standalone'
     })
 }
 
@@ -332,7 +319,6 @@ foreach ($t in $targets) {
     }
 }
 
-# 若仅单编某一个版本，保留 spec_manifest.json 中另一版本的已有条目
 $mfPath = Join-Path $distDir 'spec_manifest.json'
 if ($Edition -ne 'All' -and (Test-Path -LiteralPath $mfPath -PathType Leaf)) {
     try {
@@ -363,7 +349,7 @@ Write-Host ''
 Write-Host '============================================================' -ForegroundColor Green
 Write-Host "  打包完成！成品已输出到：$distDir" -ForegroundColor Green
 foreach ($b in $builtList) {
-    Write-Host ("  - [$($b.key)] $($b.filename) ($([Math]::Round($b.size / 1MB, 2)) MB) | SHA256: $($b.sha256)") -ForegroundColor White
+    Write-Host ("  - [$($b.key)] $($b.filename) ($([Math]::Round($b.size / 1KB, 1)) KB) | SHA256: $($b.sha256)") -ForegroundColor White
 }
 Write-Host '  - 更新清单：spec_manifest.json' -ForegroundColor White
 Write-Host '============================================================' -ForegroundColor Green

@@ -50,7 +50,7 @@ var _prev_pl_cnt := -1
 func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 	_hud = hud
 	_root = root
-	_wrap = hud.call("_panel", 10.0, 7.0, 326.0, 1) as PanelContainer
+	_wrap = hud.call("_panel", 10.0, 7.0, 348.0, 1) as PanelContainer
 	_wrap.visible = true
 	_wrap.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(_wrap)
@@ -70,7 +70,7 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 	ttl.text = "FIELD ORDERS"
 	ttl.tooltip_text = "战地任务单 · by " + MOD_AUTHOR
 	ttl.add_theme_font_size_override("font_size", 10)
-	ttl.add_theme_color_override("font_color", Color(0.95, 0.78, 0.35, 0.96))
+	ttl.add_theme_color_override("font_color", Color(0.933, 0.808, 0.557, 0.96))
 	ttl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_child(ttl)
 
@@ -85,7 +85,7 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 	_auth_btn = hud.call("_make_chip_btn", "单机", "点击切换【纯观战只读锁】（联机客机固定只读）", false, _toggle_spectate_lock) as Button
 	bar.add_child(_auth_btn)
 
-	_team_btn = hud.call("_make_chip_btn", "蓝方", "切换下达任务单的目标阵营（蓝方 / 红方）", true, _toggle_team) as Button
+	_team_btn = hud.call("_make_chip_btn", "蓝方", "切换下达任务单的目标阵营（支持2/3阵营）", true, _toggle_team) as Button
 	bar.add_child(_team_btn)
 
 	bar.add_child(hud.call("_make_chip_btn", "×", "关闭战地任务面板（可从 U 面板重新打开）", false, _close_panel) as Button)
@@ -114,12 +114,14 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 	_pl_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_pl_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pl_row.add_child(_pl_box)
-	for pi in range(4):
+	for pi in range(6):
 		var pb := hud.call("_make_chip_btn", "%d排" % (pi + 1), "手动指定 %d排 执行新任务（可多选，AI 不会擅自调走）" % (pi + 1), false, _toggle_platoon.bind(pi)) as Button
+		if pi >= 4:
+			pb.visible = false
 		_pl_box.add_child(pb)
 		_pl_btns.append(pb)
 
-	# 战术任务按钮行
+	# 战术任务按钮行（拆两排防挤爆）
 	var act_row := HBoxContainer.new()
 	act_row.add_theme_constant_override("separation", 4)
 	act_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -137,16 +139,22 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 	_act_rei_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	act_row.add_child(_act_rei_btn)
 
+	var act_row2 := HBoxContainer.new()
+	act_row2.add_theme_constant_override("separation", 4)
+	act_row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(act_row2)
+
 	_act_psh_btn = hud.call("_make_chip_btn", "全线压上", "提高全连进攻倾向并发起协同推进", false, _issue_push_now) as Button
 	_act_psh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	act_row.add_child(_act_psh_btn)
+	act_row2.add_child(_act_psh_btn)
 
-	_act_rel_btn = hud.call("_make_chip_btn", "全托管", "取消该方所有玩家任务单，交回连长自主指挥", false, _release_team_orders) as Button
-	act_row.add_child(_act_rel_btn)
+	_act_rel_btn = hud.call("_make_chip_btn", "全托管（交回AI）", "取消该方所有玩家任务单，交回连长自主指挥", false, _release_team_orders) as Button
+	_act_rel_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	act_row2.add_child(_act_rel_btn)
 
 	# 提示/反馈条
 	_hint_lbl = Label.new()
-	_hint_lbl.text = "右键小地图据点/空地或3D战场空地可唤出两步快捷指令环"
+	_hint_lbl.text = "Shift+右键 3D战场 / 右键小地图据点或空地 可唤出快捷指令环"
 	_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_lbl.add_theme_font_size_override("font_size", 9)
 	_hint_lbl.add_theme_color_override("font_color", Color(0.56, 0.64, 0.72, 1.0))
@@ -275,8 +283,42 @@ func _toggle_spectate_lock() -> void:
 	_refresh_controls()
 
 
+func _team_count() -> int:
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("_team_count"):
+		return maxi(int(_hud.call("_team_count")), 2)
+	return 2
+
+
+func _team_label(tm: int) -> String:
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("_team_label"):
+		return String(_hud.call("_team_label", tm))
+	match tm:
+		0:
+			return "蓝方"
+		1:
+			return "红方"
+		2:
+			return "叛军"
+		_:
+			return "队%d" % tm
+
+
+func _team_color(tm: int) -> Color:
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("_team_color"):
+		return _hud.call("_team_color", tm) as Color
+	match tm:
+		0:
+			return Color(0.35, 0.66, 0.98, 1.0)
+		1:
+			return Color(0.92, 0.39, 0.32, 1.0)
+		2:
+			return Color(0.24, 0.82, 0.38, 1.0)
+		_:
+			return Color(0.72, 0.82, 0.90, 1.0)
+
+
 func _toggle_team() -> void:
-	_team = 1 - _team
+	_team = (_team + 1) % _team_count()
 	_manual_pis.clear()
 	_pick_type = ""
 	_prev_sig = ""
@@ -342,7 +384,7 @@ func _release_team_orders() -> void:
 	_pick_type = ""
 	(mgr as Object).call("release_all", _team)
 	_manual_pis.clear()
-	_set_flash("%s 已全部交回连长自主指挥" % ("蓝方" if _team == 0 else "红方"), false)
+	_set_flash("%s 已全部交回连长自主指挥" % _team_label(_team), false)
 
 
 func _submit_order(otype: String, world_pos: Vector3, pt_label: String = "") -> bool:
@@ -399,7 +441,7 @@ func show_radial(screen_pos: Vector2, world_pos: Vector3, pt_label: String = "")
 	_rad_label = pt_label if pt_label != "" else _guess_pt_label(world_pos)
 	var ai := _auth_info()
 	var can := bool(ai.get("allowed", false))
-	var tname := "蓝方" if _team == 0 else "红方"
+	var tname := _team_label(_team)
 	var hdr := _rad_label if _rad_label != "" else "(%d,%d)" % [int(round(world_pos.x)), int(round(world_pos.z))]
 	if _rad_title != null:
 		_rad_title.text = "快捷 · %s · %s" % [hdr, tname] if can else "只读 · %s" % String(ai.get("label", "观战"))
@@ -499,26 +541,46 @@ func _refresh_controls() -> void:
 		_auth_btn.text = String(ai.get("label", "单机"))
 		var acol := Color(0.95, 0.72, 0.28, 1.0) if not can else Color(-1, 0, 0, 0)
 		_hud.call("_style_chip_btn", _auth_btn, mode == "spectate" or mode == "client", acol)
+	if _team >= _team_count():
+		_team = 0
 	if _team_btn != null:
-		_team_btn.text = "蓝方" if _team == 0 else "红方"
-		var tcol := Color(0.35, 0.66, 0.98, 1.0) if _team == 0 else Color(0.92, 0.39, 0.32, 1.0)
-		_hud.call("_style_chip_btn", _team_btn, true, tcol)
+		_team_btn.text = _team_label(_team)
+		_hud.call("_style_chip_btn", _team_btn, true, _team_color(_team))
 	if _auto_btn != null:
 		_hud.call("_style_chip_btn", _auto_btn, _manual_pis.is_empty(), Color(-1, 0, 0, 0))
 
 	var pl_cnt := 4
+	var pl_sum: Array = []
 	if _last_ch != null and is_instance_valid(_last_ch as Object) and (_last_ch as Object).has_method("platoon_hud_summary"):
 		var sv: Variant = (_last_ch as Object).call("platoon_hud_summary", _team)
 		if sv is Array and not (sv as Array).is_empty():
-			pl_cnt = clampi((sv as Array).size(), 1, 4)
+			pl_sum = sv as Array
+			pl_cnt = clampi(pl_sum.size(), 1, _pl_btns.size())
 	if pl_cnt != _prev_pl_cnt:
 		_prev_pl_cnt = pl_cnt
 		for i in range(_pl_btns.size()):
 			var b := _pl_btns[i] as Button
 			b.visible = i < pl_cnt
+	var mgr_now: Variant = _orders_mgr()
 	for i in range(_pl_btns.size()):
 		var b := _pl_btns[i] as Button
-		_hud.call("_style_chip_btn", b, _manual_pis.has(i), Color(-1, 0, 0, 0))
+		var locked := false
+		if mgr_now is Object and is_instance_valid(mgr_now as Object) and (mgr_now as Object).has_method("is_platoon_locked"):
+			locked = bool((mgr_now as Object).call("is_platoon_locked", _team, i))
+		var live_s := ""
+		var tac_s := ""
+		if i < pl_sum.size() and pl_sum[i] is Dictionary:
+			var pd := pl_sum[i] as Dictionary
+			live_s = " %d人" % int(pd.get("live", 0))
+			tac_s = String(pd.get("tac_lbl", ""))
+		var bt := "%s%d排" % ["●" if locked else "", i + 1]
+		if b.text != bt:
+			b.text = bt
+		b.tooltip_text = "%d排%s%s%s（点击勾选/取消，手动指定不受AI自动调走）" % [
+			i + 1, live_s, (" · " + tac_s) if tac_s != "" else "", " · 任务单锁定" if locked else ""
+		]
+		var bcol := Color(0.95, 0.78, 0.35, 1.0) if locked and not _manual_pis.has(i) else Color(-1, 0, 0, 0)
+		_hud.call("_style_chip_btn", b, _manual_pis.has(i) or locked, bcol)
 		b.disabled = not can
 
 	if _act_atk_btn != null:
@@ -547,7 +609,7 @@ func _refresh_controls() -> void:
 			_hint_lbl.text = _msg_text
 			_hint_lbl.add_theme_color_override("font_color", Color(0.92, 0.44, 0.38, 1.0) if _msg_err else Color(0.45, 0.86, 0.55, 1.0))
 		else:
-			_hint_lbl.text = "右键小地图据点/空地或3D空地（或Shift+右键）可弹快捷指令环"
+			_hint_lbl.text = "Shift+右键 3D战场 / 右键小地图据点或空地 可唤出快捷指令环"
 			_hint_lbl.add_theme_color_override("font_color", Color(0.56, 0.64, 0.72, 1.0))
 
 
@@ -675,7 +737,8 @@ func paint_minimap_orders(c: Control, frame: Rect2, wb: Rect2, ch: Variant, hud:
 		c.draw_line(sp - Vector2(3.5, 0.0), sp + Vector2(3.5, 0.0), col, 1.2)
 		c.draw_line(sp - Vector2(0.0, 3.5), sp + Vector2(0.0, 3.5), col, 1.2)
 		if font != null:
-			var tag := "#%d%s" % [int(d.get("id", 0)), "!" if st == "blocked" else ""]
+			var t_ch := _team_label(int(d.get("team", 0))).substr(0, 1)
+			var tag := "%s#%d%s" % [t_ch, int(d.get("id", 0)), "!" if st == "blocked" else ""]
 			c.draw_string(font, sp + Vector2(7.0, -4.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 8, col)
 
 
@@ -709,9 +772,13 @@ func paint_world_orders(c: Control, cam: Camera3D, ch: Variant) -> void:
 		if sp.x < -30.0 or sp.y < -20.0 or sp.x > vs.x + 30.0 or sp.y > vs.y + 20.0:
 			continue
 		var col := _status_color(st)
-		var txt := "#%d %s · %s" % [int(d.get("id", 0)), String(d.get("type_lbl", "任务")), String(STATUS_CN.get(st, st))]
+		var tm_o := int(d.get("team", 0))
+		var t_lbl_o := _team_label(tm_o)
+		var txt := "%s #%d · %s · %s" % [t_lbl_o, int(d.get("id", 0)), String(d.get("type_lbl", "任务")), String(STATUS_CN.get(st, st))]
 		var tw := font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-		var rr := Rect2(sp + Vector2(-tw * 0.5 - 5.0, -9.0), Vector2(tw + 10.0, 15.0))
-		c.draw_rect(rr, Color(0.05, 0.06, 0.08, 0.84))
-		c.draw_rect(rr, col, false, 1.2)
-		c.draw_string(font, rr.position + Vector2(5.0, 11.5), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col)
+		var rr := Rect2(sp + Vector2(-tw * 0.5 - 9.0, -9.0), Vector2(tw + 18.0, 18.0))
+		# 对齐原版世界胶囊：轻烟熏底 + 微弱白边 + 左侧 2.5px 阵营竖色条
+		c.draw_rect(rr, Color(0.055, 0.052, 0.047, 0.76))
+		c.draw_rect(rr, Color(1.0, 1.0, 1.0, 0.14), false, 1.0)
+		c.draw_rect(Rect2(rr.position.x, rr.position.y + 2.0, 2.5, rr.size.y - 4.0), _team_color(tm_o))
+		c.draw_string(font, rr.position + Vector2(9.0, 13.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col)

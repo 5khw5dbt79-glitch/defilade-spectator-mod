@@ -1,26 +1,28 @@
 {
-    "mod_name":  "Defilade 观战指挥整合包",
+    "mod_name":  "Defilade 正式版观战指挥整合包",
     "author":  "RyanGevin",
-    "version":  "v3.0.3",
-    "build_stamp":  "2026-12-12 17:10",
-    "released_at":  "2026-12-12T17:10:44+08:00",
-    "game_version":  "v0.1.212",
+    "version":  "v4.0.0",
+    "build_stamp":  "2026-12-19 23:27",
+    "released_at":  "2026-12-19T23:27:41+08:00",
+    "game_version":  "v0.1.250",
     "changelog":  [
-                      "修复 AI 指挥链与玩家直操指令冲突：_sync_hijacked_squads、_tick_watchdog 与 fortification_mgr._order_squad_dig 严格跳过玩家直操班 (sq.player==true)，_auto_plan 跳过全员玩家直操排，背水一战 (_enter_last_stand / _enforce_last_stand) 尊重玩家任务单 (_is_field_ordered / _manual) 不再强行覆写",
-                      "优化 3D 战场与热键防误触：3D 战场快捷指令环改为必须按住 Shift+右键 且经 can_issue_orders() 权限校验才弹出，释放普通右键给原版镜头与部队手操；小地图无权不弹只读弹窗；新增 _ui_hotkey_blocked() 在输入框聚焦或暂停/战前菜单打开时屏蔽单键快捷键",
-                      "修复弱势方/非征服模式 AI 劣势判定与预算锁死：_conq() 优先直连 SupplyNet.rts_conquest，无票数模式新增 _is_behind_no_tickets / _no_ticket_ls_crisis 按据点差+存活兵力兜底，收紧 _try_heli_budget (men_cnt\u003c30) 与特种兵/高价单位采购门槛避免劣势方经济锁死",
-                      "深度性能优化：修复 dialogue_manager._live_units() 误清 _sig_hooked/_sig_queue 及空表跳过 TTL 缓存的缺陷；非征服模式 _conq() 拉长 20s 复查间隔避免每 5s 全树 find_children 扫描；spectator_hud 新增 _ol_mesh_cache 描边网格缓存、原地 _prune_unit_arr() 消除高频闭包并将绘制/小地图拾取热路径改为 _veh_set/_red_set O(1) 查表"
+                      "正式版 v0.1.250 根目录一键覆盖安装（同 Demo 体验）：自动备份 Defilade.pck -\u003e Defilade.original.pck，装完直接从 Steam 启动即默认挂载 Mod（不改启动项、不改写 .pck 内容），一键卸载无损还原原版",
+                      "全面支持三方阵营（蓝方/红方/叛军）：全模块清理双方硬编码，顶栏/左栏/任务单/指挥电台/小地图/3D描边/指挥链/对话系统三阵营完整适配",
+                      "独立老兵服役档案 \u0026 督战系统（Alt+J）：自带独立图层与可拖动 4 页档案窗（王牌名册/现役老兵/阵亡纪念墙/战斗日志）、实时战术击杀播报（Alt+K）、迷雾安全 3D 原版军衔徽章、单机督战与经验加速，可脱离观战 HUD 单独运行",
+                      "优化版独立赛后战报（hud_aar_summary.gd）：战区称号横幅、全场 MVP 勋章（含车组与阵亡追授）、2/3 阵营全量精锐 TOP 6、王牌与阵亡纪念碑，自动归档至 asset_dump/battle_reports.txt 并支持随时回看",
+                      "19 张正式版地图专属战区称号与动态对话升级（map_intel.gd）：新增 9 大战区 315 个地区专属王牌呼号、气候隔离杜绝跨气候穿帮、6 项实时动态占位符（地标/天气/交火阵营/王牌呼号）、11 组战区双人对话与 AI 指挥链地图化反应",
+                      "原版风格 HUD 视觉重塑与独立性能监控（perf_monitor.gd）：对齐原版暖烟熏玻璃与 RankInsignia/OfficerInsignia 军衔绘制、T0-T3 动态降频、卡顿现场记录器与动态编制演进（adaptive_formation.gd）"
                   ],
     "packages":  {
                      "spectator_bundle":  {
-                                              "filename":  "Defilade-Spectator-ModPack-v3.0.3.zip",
-                                              "size":  3544475,
-                                              "sha256":  "14E941EB43C3FA5AEC13FE3B36DB6B1DA6637FE8B67CCA0FBFF7AA929090E10E"
+                                              "filename":  "Defilade-Spectator-ModPack-v4.0.0.zip",
+                                              "size":  547012,
+                                              "sha256":  "EF49D997925ABD878BA415B9B58CB80CEFC44C8B8DB6618AE55D8DBF7D0DE78A"
                                           },
-                     "spectator_pure":  {
-                                            "filename":  "Defilade-Spectator-Pure-v3.0.3.zip",
-                                            "size":  1034318,
-                                            "sha256":  "234F04B006A207469DCB98369B81BDCB098839EC3CC484AAE719D49D233C2A9B"
-                                        }
+                     "veterans_standalone":  {
+                                                 "filename":  "Defilade-Veterans-Standalone-v4.0.0.zip",
+                                                 "size":  237564,
+                                                 "sha256":  "EF797B87760316E09F832E94A76BC95D6280B9E08DE4499CB322DA05C1AEEA5D"
+                                             }
                  }
 }

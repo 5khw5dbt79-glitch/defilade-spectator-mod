@@ -49,7 +49,7 @@ var _pt_forts := {}          # "team_gx_gz" -> {at, last_t, strokes, house_done,
 var _pt_ordered_sq := {}     # squad sid -> Vector3（据点施工坐标缓存）
 var _fe_active := {}         # squad sid -> {sq, team, pi, at, stroke, until, defending}
 var _fe_sq_cd := {}          # squad sid -> 上次触发野战筑垒时间
-var _fe_sites := {0: [], 1: []}
+var _fe_sites := {0: [], 1: [], 2: []}
 var _tracked_strokes := {}   # stroke sid -> {"fe": bool, "dug": int, "team": int}
 
 var diag := {
@@ -75,7 +75,7 @@ func reset() -> void:
 	_pt_ordered_sq.clear()
 	_fe_active.clear()
 	_fe_sq_cd.clear()
-	_fe_sites = {0: [], 1: []}
+	_fe_sites = {0: [], 1: [], 2: []}
 	_tracked_strokes.clear()
 	diag["pt_trench"] = 0
 	diag["pt_dug"] = 0
@@ -368,7 +368,7 @@ func _fort_front_dir(team: int, at: Vector3, fallback_tgt: Vector3 = Vector3.ZER
 			var ef: Variant = tb.call("enemy_front", ar, team)
 			if ef is Vector2 and (ef as Vector2).length_squared() > 0.01:
 				return (ef as Vector2).normalized()
-	return Vector2(1.0, 0.0) if team == 0 else Vector2(-1.0, 0.0)
+	return Vector2(1.0, 0.0) if team == 0 else (Vector2(-1.0, 0.0) if team == 1 else Vector2(0.0, -1.0))
 
 
 func _stake_fire_trench(team: int, mid2: Vector2, y_ref: float, f2: Vector2, length_m: float, style: int, tag_k: String, check_r: float = 12.0, min_len: float = FE_MIN_LEN) -> Dictionary:
@@ -410,11 +410,15 @@ func _stake_fire_trench(team: int, mid2: Vector2, y_ref: float, f2: Vector2, len
 		mid2 - across2 * (length_m * 0.5),
 		mid2 + across2 * (length_m * 0.5),
 	])
+	var _t_lay0 := Time.get_ticks_usec()
 	var line_v: Variant = tb.call("lay_planned", raw, style, f2, tag_k, false, false)
+	var _t_lay_ms := float(Time.get_ticks_usec() - _t_lay0) / 1000.0
 	if not (line_v is PackedVector2Array):
 		_last_stake_why = "lay_bad:%s" % type_string(typeof(line_v))
 		return {}
+	var _t_ok0 := Time.get_ticks_usec()
 	var runs_v: Variant = tb.call("ok_stretches", line_v, FW_KIND_FIRE, tr, runs, half)
+	var _t_ok_ms := float(Time.get_ticks_usec() - _t_ok0) / 1000.0
 	if not (runs_v is Array):
 		_last_stake_why = "runs_bad:%s" % type_string(typeof(runs_v))
 		return {}
@@ -430,7 +434,13 @@ func _stake_fire_trench(team: int, mid2: Vector2, y_ref: float, f2: Vector2, len
 	if best_len < min_len:
 		_last_stake_why = "short:%.1f/%d" % [best_len, (runs_v as Array).size()]
 		return {}
+	var _t_ps0 := Time.get_ticks_usec()
 	var sid := int(tr.call("plan_stroke", best, FW_KIND_FIRE, f2, team, {"digin": true}))
+	var _t_ps_ms := float(Time.get_ticks_usec() - _t_ps0) / 1000.0
+	if _t_lay_ms + _t_ok_ms + _t_ps_ms >= 10.0:
+		print("[fort-spike] team=%d tag=%s lay=%.1fms ok=%.1fms plan_stroke=%.1fms len=%.1f" % [
+			team, tag_k, _t_lay_ms, _t_ok_ms, _t_ps_ms, best_len
+		])
 	if sid <= 0:
 		_last_stake_why = "plan_sid:%d" % sid
 		return {}

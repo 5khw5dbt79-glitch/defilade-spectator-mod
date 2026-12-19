@@ -45,7 +45,12 @@ function Test-DefiladeDir([string]$Dir) {
     if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
     try {
         if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
-        return (Test-Path -LiteralPath (Join-Path $Dir 'Defilade.exe') -PathType Leaf)
+        $leaf = Split-Path -Leaf $Dir.TrimEnd('\', '/')
+        if ($leaf -ieq 'Spectator') { return $false }
+        $hasExe = Test-Path -LiteralPath (Join-Path $Dir 'Defilade.exe') -PathType Leaf
+        $hasPck = (Test-Path -LiteralPath (Join-Path $Dir 'Defilade.pck') -PathType Leaf) -or `
+                  (Test-Path -LiteralPath (Join-Path $Dir 'Defilade.original.pck') -PathType Leaf)
+        return ($hasExe -and $hasPck)
     } catch {
         return $false
     }
@@ -65,10 +70,12 @@ function Get-SafeTempBase([string]$FallbackDir) {
 function Find-GameDirFallback {
     $cands = New-Object System.Collections.Generic.List[string]
     if ($PSScriptRoot) {
-        $p1 = Split-Path -Parent $PSScriptRoot
-        if ($p1) { $cands.Add($p1) }
-        $p2 = Split-Path -Parent $p1
-        if ($p2) { $cands.Add($p2) }
+        $cur = $PSScriptRoot
+        for ($i = 0; $i -lt 4; $i++) {
+            if ([string]::IsNullOrWhiteSpace($cur)) { break }
+            $cands.Add($cur)
+            $cur = Split-Path -Parent $cur
+        }
     }
     try { $cands.Add((Get-Location).Path) } catch {}
 
@@ -86,14 +93,14 @@ function Find-GameDirFallback {
         } catch {}
     }
     foreach ($sr in $steamRoots) {
-        $cands.Add((Join-Path $sr 'steamapps\common\Defilade Demo'))
+        $cands.Add((Join-Path $sr 'steamapps\common\Defilade'))
         $vdf = Join-Path $sr 'steamapps\libraryfolders.vdf'
         try {
             if (Test-Path -LiteralPath $vdf -PathType Leaf) {
                 $raw = Get-Content -LiteralPath $vdf -Raw -Encoding UTF8
                 foreach ($m in [regex]::Matches($raw, '"path"\s+"([^"]+)"')) {
                     $lp = $m.Groups[1].Value.Replace('\\', '\')
-                    $cands.Add((Join-Path $lp 'steamapps\common\Defilade Demo'))
+                    $cands.Add((Join-Path $lp 'steamapps\common\Defilade'))
                 }
             }
         } catch {}
@@ -271,10 +278,16 @@ try {
 
     $cfgPath = Join-Path $GameDir 'Defilade-spectator\spec_update_config.json'
     if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
+        $cfgPath = Join-Path $GameDir 'Spectator\Defilade-spectator\spec_update_config.json'
+    }
+    if (-not (Test-Path -LiteralPath $cfgPath -PathType Leaf)) {
         $cfgPath = Join-Path $PSScriptRoot 'spec_update_config.json'
     }
     $cfg = Load-JsonFile $cfgPath
     $instPath = Join-Path $GameDir 'Defilade-spectator\spec_installed.json'
+    if (-not (Test-Path -LiteralPath $instPath -PathType Leaf)) {
+        $instPath = Join-Path $GameDir 'Spectator\Defilade-spectator\spec_installed.json'
+    }
     $inst = Load-JsonFile $instPath
 
     $hasSource = (-not [string]::IsNullOrWhiteSpace($BaseUrlOverride)) -or (-not [string]::IsNullOrWhiteSpace($env:DEFILADE_SPEC_UPDATE_URL)) -or ($null -ne $cfg -and -not [string]::IsNullOrWhiteSpace([string]$cfg.repo))

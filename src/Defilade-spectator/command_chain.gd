@@ -14,6 +14,8 @@ extends Node
 
 static var inst: Node = null
 
+const MAP_INTEL = preload("res://Defilade-spectator/map_intel.gd")
+
 signal planned(team: int, pi: int, roles: Dictionary, reason: String)
 signal disrupted(team: int, pi: int, seconds: float, reason: String)
 
@@ -183,6 +185,9 @@ const WD_GIVEUP_SEC := 14.0  # 救援拖这么久还没成 -> 放弃
 const WD_JUMP := 4.5         # 脱困侧移距离
 
 # squad.Cmd
+const RC_DIG := 1
+const RC_REARM := 5
+const RC_AIR := 14
 const CMD_MOVE := 1
 const CMD_HOLD := 2
 const CMD_SUPPRESS := 3
@@ -608,6 +613,9 @@ var _contact_at := {}  # "t_p" -> 上次接敌报告时间
 var _rest_at := {}     # "t_p" -> 上次休整播报时间
 var _urgent_say_at := {}  # team -> 上次播报"落后抢点"的时间
 var _urgent_on := {}      # team -> 当前是否处于抢点态（只记状态变化）
+var _map_info: Dictionary = {}
+var _map_at := -999.0
+var _map_briefed := {}    # team -> true（本局已播报战区称号与开局简报）
 var _tick_dbg := {}       # team -> 上次打印票数诊断的时间
 var _co_push_at := {}  # team -> 上次连长催促时间
 var _distress_at := {} # "t_p" -> 上次报险会话时间
@@ -662,10 +670,64 @@ var t := 0.0
 var duty := {}            # uid -> "班长"/"排长"/"连长"
 var chains := {}          # team -> {co, co_men, co_degraded, platoons: {pi:{uid, squads, men}}}
 var platoons := {}        # "t_p" -> 排级状态
+var _formation: Variant = preload("res://Defilade-spectator/adaptive_formation.gd").new()
 var company := {
 	0: {"uid": 0, "disrupt": 0.0, "degraded": false, "chain_rev": 0},
 	1: {"uid": 0, "disrupt": 0.0, "degraded": false, "chain_rev": 0},
+	2: {"uid": 0, "disrupt": 0.0, "degraded": false, "chain_rev": 0},
 }
+
+
+func _team_count() -> int:
+	var g := _game()
+	if g != null:
+		var cfg: Variant = g.get("cfg")
+		if cfg != null and is_instance_valid(cfg as Object):
+			var tv: Variant = (cfg as Object).get("teams")
+			if (tv is int or tv is float) and int(tv) >= 3:
+				return mini(int(tv), 3)
+	return 2
+
+
+func _teams() -> Array:
+	return [0, 1, 2] if _team_count() >= 3 else [0, 1]
+
+
+func _team_faction(tm: int) -> int:
+	var g := _game()
+	if g != null:
+		var cfg: Variant = g.get("cfg")
+		if cfg != null and is_instance_valid(cfg as Object):
+			var fv: Variant = (cfg as Object).get("factions")
+			if fv is Array and tm >= 0 and tm < (fv as Array).size():
+				return int((fv as Array)[tm])
+	return tm
+
+
+func _team_label(tm: int) -> String:
+	var fac := _team_faction(tm)
+	match fac:
+		0:
+			return "蓝方"
+		1:
+			return "红方"
+		2:
+			return "叛军"
+		_:
+			return "队%d" % tm
+
+
+func _ensure_team_state(tm: int) -> void:
+	if not company.has(tm):
+		company[tm] = {"uid": 0, "disrupt": 0.0, "degraded": false, "chain_rev": 0}
+	if not _ls_on.has(tm):
+		_ls_on[tm] = false
+	if not _ls_mode.has(tm):
+		_ls_mode[tm] = ""
+	if not _saving_for_heli.has(tm):
+		_saving_for_heli[tm] = false
+	if not _lineage.has(tm):
+		_lineage[tm] = {"co": [], "pl": {}}
 
 var _orig_sq_to_pl := {}      # sid -> 原始排号（只增不改，供复盘）
 var _curr_sq_to_pl := {}      # sid -> 当前作战归属（合编改这里）
@@ -677,6 +739,7 @@ var _proc_us := 0.0      # chain 自身 _process 累计耗时（微秒），用�
 var _proc_n := 0
 var _prof_us := {}       # 分段累计耗时（微秒）：refresh / plan / platoons / ...
 var _prof_n := {}
+var _last_proc_us := 0.0
 
 
 ## 分段计时无闭包版：零 Callable 分配
@@ -688,8 +751,8 @@ var _fire_at := {}       # "team_kind" -> 上次批准火力的时间（三通�
 var _smoke_sq_fail := {}   # squad sid -> 上次空烟失败时间（无手抛烟幕弹时节流 40s，避免反复敲空 MortarSmoke）
 var _pl_req_at := {}     # "team_pi" -> 该排上次全通道落空的时间（12 秒申请冷却）
 var _start_men := {}     # team -> 本局见过的活人峰值（算残局比例用）
-var _ls_on := {0: false, 1: false}   # team -> 是否处于背水一战
-var _ls_mode := {0: "", 1: ""}       # team -> "hold" / "charge"
+var _ls_on := {0: false, 1: false, 2: false}   # team -> 是否处于背水一战
+var _ls_mode := {0: "", 1: "", 2: ""}       # team -> "hold" / "charge"
 var _ls_at := 0.0
 var _match_t0 := 0.0                 # 本局开始时间戳（reset_match 时刷新）
 var _stuck := {}         # squad sid -> {pos, since, nudge}
@@ -767,10 +830,12 @@ func _dump_state() -> void:
 	if f == null:
 		return
 	f.store_line("t=%.0f tickets=%s" % [t, str(cq.get("tickets"))])
-	for tm in [0, 1]:
+	for tm in _teams():
+		_ensure_team_state(tm)
 		f.store_line("team=%d behind=%s style=%s auto=%s" % [
 			tm, str(_is_behind(tm, 5.0)),
 			String((company[tm] as Dictionary).get("style", "")), str(auto_enabled)])
+		f.store_line("  %s" % formation_summary(tm))
 		for key in platoons.keys():
 			var p: Dictionary = platoons[key]
 			if int(p["team"]) != tm:
@@ -840,7 +905,7 @@ const HELI_APACHE_COST := 1552.0
 const HELI_UH60_COST := 1287.0
 var _recruit_at := 18.0
 var _recruit_team_at := {}       # team -> 上次干预招募的时间
-var _saving_for_heli := {0: false, 1: false}
+var _saving_for_heli := {0: false, 1: false, 2: false}
 var _heli_pad_cd := {}           # team -> failed helipad retry time
 var _rc_c: Node = null
 var _rc_at := -99.0
@@ -863,48 +928,80 @@ func _process(delta: float) -> void:
 		var d: float = float(c.get("disrupt", 0.0))
 		if d > 0.0 and d < 900.0:
 			c["disrupt"] = maxf(0.0, d - rdt)
+	var _s_ref := 0
+	var _s_dump := 0
+	var _s_plan := 0
+	var _s_rec := 0
+	var _s_pend := 0
+	var _s_conv := 0
+	var _s_pl := 0
+	var _s_med := 0
+	var _s_ls := 0
+	var _s_wd := 0
+	var _s_fl := 0
 	if t >= _next_refresh:
 		_next_refresh = t + REFRESH
 		var _pt_ref := Time.get_ticks_usec()
 		refresh_chain()
+		_s_ref = Time.get_ticks_usec() - _pt_ref
 		_prof_end("refresh", _pt_ref)
 	_probe_ai_player()
+	var _pt_dmp := Time.get_ticks_usec()
 	_dump_state()
+	_s_dump = Time.get_ticks_usec() - _pt_dmp
 	if auto_enabled and t >= _auto_at:
 		_auto_at = t + AUTO_EVERY
 		var _pt_plan := Time.get_ticks_usec()
 		_auto_plan()
+		_s_plan = Time.get_ticks_usec() - _pt_plan
 		_prof_end("plan", _pt_plan)
 	if auto_enabled and t >= _recruit_at:
 		_recruit_at = t + RECRUIT_EVERY
 		var _pt_rec := Time.get_ticks_usec()
 		_tick_ai_recruit()
+		_s_rec = Time.get_ticks_usec() - _pt_rec
 		_prof_end("recruit", _pt_rec)
 	var _pt_pend := Time.get_ticks_usec()
 	_flush_pending()
+	_s_pend = Time.get_ticks_usec() - _pt_pend
 	_prof_end("pending", _pt_pend)
 	var _pt_conv := Time.get_ticks_usec()
 	_tick_convs()
+	_s_conv = Time.get_ticks_usec() - _pt_conv
 	_prof_end("convs", _pt_conv)
 	var _pt_pl := Time.get_ticks_usec()
 	_tick_platoons(rdt)
+	_s_pl = Time.get_ticks_usec() - _pt_pl
 	_prof_end("platoons", _pt_pl)
 	var _pt_med := Time.get_ticks_usec()
 	_tick_med_rest()
+	_s_med = Time.get_ticks_usec() - _pt_med
 	_prof_end("medrest", _pt_med)
 	if t >= _ls_at:
 		_ls_at = t + LS_EVERY
 		var _pt_ls := Time.get_ticks_usec()
 		_check_last_stand()
+		_s_ls = Time.get_ticks_usec() - _pt_ls
 		_prof_end("laststand", _pt_ls)
 	if t >= _watch_at:
 		_watch_at = t + WD_EVERY
 		var _pt_wd := Time.get_ticks_usec()
 		_tick_watchdog()
+		_s_wd = Time.get_ticks_usec() - _pt_wd
 		_prof_end("watchdog", _pt_wd)
 	if t >= _log_flush_at:
+		var _pt_fl := Time.get_ticks_usec()
 		_flush_log()
-	_proc_us += float(Time.get_ticks_usec() - _pt0)
+		_s_fl = Time.get_ticks_usec() - _pt_fl
+	var _dt_chain := float(Time.get_ticks_usec() - _pt0)
+	if _dt_chain >= 20000.0:
+		print("[chain-spike] total=%.1fms | ref=%.1f dump=%.1f plan=%.1f rec=%.1f pend=%.1f conv=%.1f pl=%.1f med=%.1f ls=%.1f wd=%.1f flush=%.1f" % [
+			_dt_chain / 1000.0, _s_ref / 1000.0, _s_dump / 1000.0, _s_plan / 1000.0,
+			_s_rec / 1000.0, _s_pend / 1000.0, _s_conv / 1000.0, _s_pl / 1000.0,
+			_s_med / 1000.0, _s_ls / 1000.0, _s_wd / 1000.0, _s_fl / 1000.0
+		])
+	_last_proc_us = _dt_chain
+	_proc_us += _dt_chain
 	_proc_n += 1
 
 
@@ -930,63 +1027,61 @@ func refresh_chain() -> void:
 	var sr: Variant = g.get("soldiers")
 	if sr is Array:
 		for u in (sr as Array):
-			if not is_instance_valid(u):
-				continue
-			if bool(_get(u, "dead")) or bool(_get(u, "retired")):
-				continue
-			if bool(_get(u, "surrendered")) or bool(_get(u, "cuffed")):
+			if not _combat_ready(u):
 				continue
 			_live_uids[(u as Node).get_instance_id()] = true
 	duty.clear()
 	chains.clear()
-	var new_idle_pl := false
-	for tm in [0, 1]:
+	var active_sids := {}
+	for tm in _teams():
+		_ensure_team_state(tm)
 		var arr: Array = []
-		for sq in (all as Array):
+		var sizes := {}
+		var people := {}
+		var new_idle_pl := false
+		for sq in all:
 			if not is_instance_valid(sq) or int(sq.get("team")) != int(tm):
 				continue
-			if not _has_live(sq):
-				_curr_sq_to_pl.erase((sq as Node).get_instance_id())
-				continue
-			arr.append(sq)
-		# 稳定排号：新建时分配，减员不重排
-		var pl := {}
-		for sq in arr:
 			var sid: int = sq.get_instance_id()
-			var pi: int = int(_curr_sq_to_pl.get(sid, -1))
-			if pi < 0:
-				for k in pl.keys():
-					if (pl[k] as Array).size() < PLAT_SIZE:
-						pi = int(k)
-						break
-				if pi < 0:
-					pi = 0
-					while pl.has(pi):
-						pi += 1
-					pl[pi] = []
-				_curr_sq_to_pl[sid] = pi
-				_orig_sq_to_pl[sid] = pi   # 原始番号只写一次，合编不动它
-				new_idle_pl = true
-			if not pl.has(pi):
-				pl[pi] = []
-			var bucket: Array = pl[pi]
-			bucket.append(sq)
-			pl[pi] = bucket
+			if active_sids.has(sid):
+				continue
+			var count := 0
+			for unit in _members_of(sq):
+				var id: int = unit.get_instance_id()
+				if not _live_uids.has(id) or people.has(id):
+					continue
+				people[id] = sid
+				count += 1
+			if count == 0:
+				continue
+			active_sids[sid] = true
+			sizes[sid] = count
+			arr.append(sq)
+		var packed: Dictionary = _formation.pack(int(tm),arr,sizes,self,PLAT_SIZE)
+		var pl: Dictionary = packed.pl
+		new_idle_pl = bool(packed.fresh)
+		var roster := {}
+		for id in people:
+			roster[id] = int(_curr_sq_to_pl[people[id]])
+		for key in platoons.keys():
+			var old_p: Dictionary = platoons[key]
+			if int(old_p.team) == tm and not pl.has(int(old_p.pi)) and float(_manual.get(key,0.0)) <= t and not _is_field_ordered(tm,int(old_p.pi)):
+				_retire_group(tm,int(old_p.pi),"撤编")
 		# 活人与军衔：先标记活班长，再对连/排长执行"在任锁死"（只要仍在编活着就不换人，杜绝假调离刷屏）
 		var co_uid := 0
 		var co_best := -1
 		var co_deg := false
 		var men := 0
 		var co_anchor := int((company[tm] as Dictionary).get("uid", 0))
-		if co_anchor != 0 and not _live_uids.has(co_anchor):
+		if co_anchor != 0 and not roster.has(co_anchor):
 			co_anchor = 0
 		for sq in arr:
-			men += _live(_members_of(sq)).size()
+			men += int(sizes[sq.get_instance_id()])
 			var ldr: Variant = _leader(sq)
 			if ldr == null:
 				continue
 			var lid: int = (ldr as Node).get_instance_id()
-			if not _live_uids.has(lid):
+			if not roster.has(lid):
 				continue
 			if bool(_get(ldr, "is_leader")):
 				duty[lid] = "班长"
@@ -1000,7 +1095,7 @@ func refresh_chain() -> void:
 				if ldr_c == null:
 					continue
 				var lid_c: int = (ldr_c as Node).get_instance_id()
-				if not _live_uids.has(lid_c):
+				if not roster.has(lid_c):
 					continue
 				var gd: int = _grade(ldr_c)
 				if bool(_get(ldr_c, "is_leader")) and gd > co_best:
@@ -1013,11 +1108,18 @@ func refresh_chain() -> void:
 					if ldr2 == null:
 						continue
 					var lid2: int = (ldr2 as Node).get_instance_id()
-					if not _live_uids.has(lid2):
+					if not roster.has(lid2):
 						continue
 					if _grade(ldr2) > co_best:
 						co_best = _grade(ldr2)
 						co_uid = lid2
+		# 沙盒可能没有原生班长，仍从本方在编人员中选一名代理。
+		if co_uid == 0:
+			for uid in roster:
+				var rank_score := _grade(instance_from_id(int(uid)))
+				if co_uid == 0 or rank_score > co_best:
+					co_uid = int(uid)
+					co_best = rank_score
 		if co_uid != 0:
 			duty[co_uid] = "连长"
 		var info := {}
@@ -1026,7 +1128,7 @@ func refresh_chain() -> void:
 			var best_uid := 0
 			var best_g := -1
 			var pl_anchor := int(_pl(tm, int(pi)).get("uid", 0))
-			if pl_anchor != 0 and pl_anchor != co_uid and _live_uids.has(pl_anchor) and _uid_in_squads(pl_anchor, bucket):
+			if pl_anchor != 0 and pl_anchor != co_uid and int(roster.get(pl_anchor,-1)) == pi and _uid_in_squads(pl_anchor, bucket):
 				best_uid = pl_anchor
 			else:
 				for sq in bucket:
@@ -1034,7 +1136,7 @@ func refresh_chain() -> void:
 					if ldr_p == null:
 						continue
 					var u: int = (ldr_p as Node).get_instance_id()
-					if u == co_uid or not _live_uids.has(u):
+					if u == co_uid or int(roster.get(u,-1)) != pi:
 						continue
 					var sc: int = _grade(ldr_p)
 					if sc > best_g:
@@ -1044,7 +1146,7 @@ func refresh_chain() -> void:
 					for sq_f in bucket:
 						for m_f in _live(_members_of(sq_f as Node)):
 							var mf_id: int = (m_f as Node).get_instance_id()
-							if mf_id == co_uid or not _live_uids.has(mf_id):
+							if mf_id == co_uid or int(roster.get(mf_id,-1)) != pi:
 								continue
 							var gd_f := _grade(m_f)
 							if gd_f > best_g:
@@ -1054,10 +1156,18 @@ func refresh_chain() -> void:
 				duty[best_uid] = "排长"
 			var live_men := 0
 			for sq in bucket:
-				live_men += _live(_members_of(sq)).size()
+				live_men += int(sizes[sq.get_instance_id()])
 			info[pi] = {"uid": best_uid, "squads": bucket, "men": live_men}
+		var org: Dictionary = _formation.organize(int(tm),info,co_uid,roster,t,self)
+		if bool(org.changed):
+			var note := formation_summary(int(tm))
+			_log_raw("ORG team=%d %s" % [int(tm),note])
+			if men > 0:
+				_push_radio(int(tm),"编制",note,"info")
+			new_idle_pl = true
 		chains[int(tm)] = {
 			"co": co_uid, "co_men": men, "co_degraded": co_deg, "platoons": info,
+			"formation":org,
 		}
 		var had_pl_before := not platoons.is_empty()
 		var old_co_uid := int((company[tm] as Dictionary).get("uid", 0))
@@ -1073,15 +1183,23 @@ func refresh_chain() -> void:
 		var co_promoted := (old_co_uid != 0 and co_uid != 0 and co_uid != old_co_uid)
 		for pi in info.keys():
 			_check_pl(int(tm), int(pi), int((info[pi] as Dictionary).get("uid", 0)), info[pi]["squads"] as Array, co_promoted, co_uid)
-		_merge_weak(int(tm))
 		if (not had_pl_before and not platoons.is_empty()) or new_idle_pl:
 			_auto_at = minf(_auto_at, t + 0.2)
+	for sid in _curr_sq_to_pl.keys():
+		if not active_sids.has(sid):
+			_curr_sq_to_pl.erase(sid)
 
 
 func _check_co(team: int, uid: int, deg: bool) -> void:
 	var key := "co_%d" % team
 	var old: int = int(_prev_uid.get(key, -1))
 	var c: Dictionary = company[team]
+	# 沙盒空阵营不重复建连、评估战局或写日志；新军官加入仍走首次建连。
+	if uid == 0 and old <= 0:
+		_prev_uid[key] = 0
+		c["uid"] = 0
+		c["degraded"] = deg
+		return
 	if old == -1 or old == 0:
 		# 首次或此前无连长：静默建立，不播继任
 		_prev_uid[key] = uid
@@ -1116,7 +1234,7 @@ func _check_co(team: int, uid: int, deg: bool) -> void:
 		disr = 3.0
 	c["disrupt"] = disr
 	if uid != 0:
-		_say_smart(uid, "[连长]", "succ_degraded" if deg else "succ_normal",
+		_say_smart(uid, "[%s]" % _head_title(team), "succ_degraded" if deg else "succ_normal",
 			_profile(uid), deg, 2, {"name": _officer_name(uid)})
 	for pi in (chains.get(team, {}).get("platoons", {}) as Dictionary).keys():
 		var p := _pl(team, int(pi))
@@ -1203,7 +1321,7 @@ func plan(team: int, pi: int, target: Vector3, rally: Vector3 = Vector3.ZERO, fo
 	p["hold_timer"] = 0.0
 	p["hold_rep_at"] = HOLD_REP_GAP
 	p["elapsed"] = 0.0
-	var ps := float(_co_style(team)["prep_scale"])
+	var ps := float(_group_style(team,pi)["prep_scale"])
 	if _is_behind(team, 5.0):
 		ps = minf(ps, 0.70)
 	p["prep_min"] = (PREP_MIN_BASE + float(prof["patience"]) * PREP_MIN_K) * ps
@@ -1291,6 +1409,108 @@ func _pick_attack_post(team: int, from: Vector3, urgent: bool, slot_idx: int = 0
 
 
 ## 连长/排长自主进攻：无玩家指令时，优先夺占中立/敌方据点，其次迎击最近敌人
+func formation_summary(team: int) -> String:
+	var state: Dictionary = _formation.teams.get(team,{})
+	if int(state.get("men",0)) == 0:
+		return "未编成"
+	var s := "%s级 · %d人" % [str(state.label),int(state.men)]
+	if int(state.level) >= 5:
+		s += " · %d营" % state.battalions.size()
+	if int(state.level) >= 4:
+		s += " · %d连" % state.groups.size()
+	if int(state.level) >= 3:
+		s += " · %d排" % state.by_pi.size()
+	return s
+
+func _head_title(team: int) -> String:
+	var state: Dictionary = _formation.teams.get(team,{})
+	return str(state.get("label","连")) + "长" if int(state.get("level",3)) > 0 else "指挥员"
+
+func formation_pi_label(team: int, pi: int) -> String:
+	var state: Dictionary = _formation.teams.get(team,{})
+	var g: Dictionary = _formation.group(team,pi)
+	var prefix := ""
+	if state.get("groups",[]).size() > 1 and not g.is_empty():
+		prefix = "%d连·" % (int(g.id)+1)
+	if int(state.get("level",3)) == 1:
+		return "%d班组" % (pi+1)
+	return prefix + "%d排" % (pi+1)
+
+func is_main_effort(team: int, pi: int) -> bool:
+	var grp: Dictionary = _formation.group(team,pi)
+	return int(grp.get("main",_last_main.get(team,-1))) == pi
+
+func _group_style(team: int, pi: int) -> Dictionary:
+	var grp: Dictionary = _formation.group(team,pi)
+	var tag := str(grp.get("style",""))
+	return CO_STYLES[tag] if CO_STYLES.has(tag) else _co_style(team)
+
+func _local_plans(team: int, preferred: int, pls: Dictionary) -> Array:
+	# 各连独立选主攻、确定集结重心。团级先轮到每营的主攻连，再轮到其余连。
+	var org: Dictionary = _formation.teams.get(team,{})
+	var first := []
+	var next := []
+	var sides := []
+	var priority := {}
+	for grp in org.get("groups",[]):
+		var leader := int(grp.uid)
+		grp.style = _derive_co_style(leader,team) if leader != 0 else str(company[team].get("style","firepower"))
+		var top := -INF
+		var best := -1
+		var active := []
+		var members := []
+		for idx in grp.pis:
+			var pi := int(idx)
+			if not pls.has(pi):
+				continue
+			var key := "%d_%d" % [team,pi]
+			if float(_manual.get(key,0.0)) > t or _is_field_ordered(team,pi):
+				continue
+			var ai := false
+			for sq in pls[pi].squads:
+				if is_instance_valid(sq) and not bool(sq.get("player")):
+					ai = true
+					members.append(sq)
+			if not ai:
+				continue
+			active.append(pi)
+			var score := _platoon_score(team,pi)
+			if score > top:
+				top = score
+				best = pi
+		var prior := int(grp.get("main",-1))
+		if active.has(preferred):
+			best = preferred
+		elif active.has(prior) and _platoon_score(team,prior) >= top - maxf(MAIN_MARGIN_MIN,absf(top)*MAIN_MARGIN_PCT):
+			best = prior
+		grp.main = best
+		grp.center = _centre_of(members)
+		grp.side = 0
+		grp.reserve = -1
+		if active.size() >= 4:
+			grp.reserve = int(active[-1]) if int(active[-1]) != best else int(active[-2])
+		if best < 0:
+			continue
+		var bn := int(grp.bn)
+		var current := int(priority.get(bn,-1))
+		if current < 0 or best == preferred or (current != preferred and _platoon_score(team,best) > _platoon_score(team,current)):
+			if current >= 0:
+				next.append(current)
+			priority[bn] = best
+		else:
+			next.append(best)
+	for main in priority.values():
+		if int(main) == preferred:
+			first.push_front(main)
+		else:
+			first.append(main)
+	first.append_array(next)
+	for pi in pls:
+		if not first.has(pi):
+			sides.append(pi)
+	sides.sort()
+	first.append_array(sides)
+	return first
 func _auto_plan() -> void:
 	if not auto_enabled:
 		return
@@ -1298,7 +1518,8 @@ func _auto_plan() -> void:
 		_auto_at = t + 1.2          # 指挥链还没建起来，1.2 秒后重试，避免开局发呆
 		return
 	_score_cache.clear()   # 一轮评估只算一次
-	for team in [0, 1]:
+	for team in _teams():
+		_ensure_team_state(team)
 		var co_disrupted := float((company[team] as Dictionary).get("disrupt", 0.0)) > 0.0
 		var pls: Dictionary = chains.get(team, {}).get("platoons", {})
 		var pis: Array = pls.keys()
@@ -1306,7 +1527,17 @@ func _auto_plan() -> void:
 		# 连长：选战力最高的排当主攻，其余侧翼牵制或分取次要空点
 		var main_pi := -1
 		var best := -INF
+		var candidates := {}
 		for pi_v0 in pis:
+			var idx := int(pi_v0)
+			if float(_manual.get("%d_%d" % [team,idx],0.0)) > t or _is_field_ordered(team,idx):
+				continue
+			for sq in pls[idx].squads:
+				if is_instance_valid(sq) and not bool(sq.get("player")):
+					candidates[idx] = true
+					break
+			if not candidates.has(idx):
+				continue
 			var sc0 := _platoon_score(team, int(pi_v0))
 			if sc0 > best:
 				best = sc0
@@ -1317,13 +1548,12 @@ func _auto_plan() -> void:
 		if prev_main != -1:
 			if main_pi == prev_main:
 				_diag["main_keeps"] += 1            # 自然最高分就是现任
-			elif pis.has(prev_main) \
+			elif candidates.has(prev_main) \
 					and _platoon_score(team, prev_main) >= best - maxf(MAIN_MARGIN_MIN, absf(best) * MAIN_MARGIN_PCT):
 				main_pi = prev_main                  # 差得不多，保持惯性
 				_diag["main_keeps"] += 1
 			else:
 				_diag["main_switches"] += 1          # 明显更强，或现任已消失
-		var side_i := 0
 		var flank_acked := false
 		var urgent := _is_behind(team)
 		# 战局驱动：落后立即切抢点风格，其余时候按军官四维
@@ -1346,14 +1576,25 @@ func _auto_plan() -> void:
 			_log_raw("TICKETS team=%d %s behind=%s urgent=%s conq=%s" % [
 				team, tks, str(_is_behind(team, 5.0)), str(urgent), cqs])
 		var st := _co_style(team)
+		if not bool(_map_briefed.get(team, false)):
+			var mi_b := _map()
+			_map_briefed[team] = true
+			if team == 0 or not _map_briefed.has("_logged"):
+				_map_briefed["_logged"] = true
+				_log_raw("MAP id=%s title=%s biome=%s terrain=%s code=%s" % [
+					String(mi_b.get("id", "")), String(mi_b.get("display", "")),
+					String(mi_b.get("biome", "")), String(mi_b.get("terrain", "")),
+					String(mi_b.get("code", ""))])
+			_push_radio(team, "战区", String(mi_b.get("brief", "")), "info")
 		if urgent and not bool(_urgent_on.get(team, false)):
 			_urgent_on[team] = true
 			_log_raw("URGENT team=%d 进入抢点态 style=%s" % [team, String(st["tag"])])
-			_push_radio(team, "连部", "票数落后，转入全面抢点态势", "warn")
+			var mt_u := String(_map().get("title", ""))
+			_push_radio(team, _head_title(team), ("「%s」票数落后，转入全面抢点态势" % mt_u) if mt_u != "" else "票数落后，转入全面抢点态势", "warn")
 		elif not urgent and bool(_urgent_on.get(team, false)):
 			_urgent_on[team] = false
 			_log_raw("URGENT team=%d 退出抢点态" % team)
-			_push_radio(team, "连部", "战局回稳，恢复常态推进节奏", "info")
+			_push_radio(team, _head_title(team), "战局回稳，恢复常态推进节奏", "info")
 		# 主攻排没变就不重播，避免每 7 秒一条复读机；90 秒补一次重申
 		var announce := (not co_disrupted) and (int(_last_main.get(team, -1)) != main_pi \
 			or t - float(_last_main_say.get(team, -999.0)) > MAIN_REPEAT)
@@ -1364,7 +1605,8 @@ func _auto_plan() -> void:
 				var pt_c: Vector3 = pc.get("target", Vector3.ZERO)
 				if pt_c != Vector3.ZERO:
 					claimed_posts.append(pt_c)
-		for pi_v in pis:
+		var sequence := _local_plans(team,main_pi,pls)
+		for pi_v in sequence:
 			var pi := int(pi_v)
 			var key := "%d_%d" % [team, pi]
 			if float(_manual.get(key, 0.0)) > t:
@@ -1376,12 +1618,16 @@ func _auto_plan() -> void:
 						var od := od_v as Dictionary
 						redeploy_platoon_to(team, pi, od.get("target_point", Vector3.ZERO), String(od.get("type", "attack")))
 				continue
+			if _is_field_ordered(team,pi):
+				continue
 			var p := _pl(team, pi)
 			if String(p["phase"]) != "IDLE":
 				continue
-			# 仅在排数充足(>=4)且未落后时才留最后一排作预备队，避免开局与小局兵力闲置在出生点
-			if bool(st["hold_reserve"]) and not urgent and not _is_behind(team, 5.0) \
-					and pis.size() >= 4 and pi == int(pis[pis.size() - 1]):
+			var group: Dictionary = _formation.group(team,pi)
+			var local_main := int(group.get("main",-1)) == pi
+			var side_i := int(group.get("side",0))
+			var local_style := _group_style(team,pi)
+			if bool(local_style["hold_reserve"]) and not urgent and not _is_behind(team,5.0) and int(group.get("reserve",-1)) == pi:
 				continue
 			var bucket: Array = (pls[pi] as Dictionary).get("squads", [])
 			if bucket.is_empty():
@@ -1408,9 +1654,9 @@ func _auto_plan() -> void:
 			var anchor := _centre_of(bucket)
 			var foe := _nearest_enemy(team, anchor)
 			# 开局/空点必占：正常态用连重心兼顾分路，落后抢点态用排自身重心就近吃掉面前最近据点
-			var ball := _team_centre(team)
+			var ball: Vector3 = group.get("center",Vector3.ZERO)
 			var pick := anchor if (urgent and anchor != Vector3.ZERO) else (ball if ball != Vector3.ZERO else anchor)
-			var slot := 0 if (urgent or pi == main_pi) else (side_i + 1)
+			var slot := 0 if (urgent or local_main) else (side_i + 1)
 			var post_t := _pick_attack_post(team, pick, urgent, slot, claimed_posts)
 			if foe == Vector3.ZERO and post_t == Vector3.ZERO:
 				# 既没有可占点也没有近处敌人 -> 搜全图最近敌人，仍没有才休整
@@ -1421,20 +1667,22 @@ func _auto_plan() -> void:
 				continue
 			var base := post_t if post_t != Vector3.ZERO else foe
 			var tgt := base
-			if pi == main_pi or urgent:
+			if local_main or urgent:
 				var a0 := float(team) * 0.7 + float(pi) * 0.4
 				tgt = base + Vector3(cos(a0) * 4.0, 0.0, sin(a0) * 4.0)
 			else:
 				var side := -1.0 if side_i % 2 == 0 else 1.0
 				# 打据点时贴点展开（<=12m），确保牵制排也在有效占点/支援圈内
-				var fdist := float(st["flank_dist"])
+				var fdist := float(local_style["flank_dist"])
 				if post_t != Vector3.ZERO:
-					fdist = minf(12.0, float(st["flank_dist"]))
-				tgt = _flank_target(base, float(st["flank_deg"]) * side, fdist)
-				side_i += 1
+					fdist = minf(12.0, float(local_style["flank_dist"]))
+				tgt = _flank_target(base, float(local_style["flank_deg"]) * side, fdist)
+				group["side"] = side_i + 1
 			if plan(team, pi, tgt):
 				if post_t != Vector3.ZERO:
 					claimed_posts.append(post_t)
+				if local_main and pi != main_pi and not co_disrupted:
+					_push_radio(team,"%d连" % (int(group.id)+1),"%d排负责本连主攻" % (pi+1),"atk")
 				if pi == main_pi and not co_disrupted:
 					if announce:
 						_last_main_say[team] = t
@@ -1444,7 +1692,7 @@ func _auto_plan() -> void:
 							if not _in_conv(team, pi):
 								_say_co_ev(team, "co_main_effort", 1, octx)
 								_queue_ack(team, pi, "ack_main", {"pi": pi + 1}, randf_range(0.8, 1.1))
-				elif not co_disrupted and not flank_acked and announce:
+				elif not local_main and not co_disrupted and not flank_acked and announce:
 					flank_acked = true
 					_queue_ack(team, pi, "ack_flank", {"pi": pi + 1}, randf_range(1.3, 1.7))
 				_say_contact(team, pi, foe, anchor)
@@ -1503,9 +1751,7 @@ func _foe_pos(team: int) -> PackedVector3Array:
 			continue
 		if int(_num_of(u, "team")) == team:
 			continue
-		if bool(_get(u, "dead")) or bool(_get(u, "retired")):
-			continue
-		if bool(_get(u, "surrendered")) or bool(_get(u, "cuffed")):
+		if not _combat_ready(u):
 			continue
 		out.append((u as Node3D).global_position)
 	_foe_c[team] = out
@@ -1900,7 +2146,7 @@ func _safe_armour_point(team: int, at: Vector3, min_sep: float) -> Vector3:
 	dir.y = 0.0
 	if dir.length() < 0.5:
 		# 目标点和友军几乎重合：沿本方纵深轴推一下，别原地炸自己人
-		dir = Vector3(0.0, 0.0, -1.0 if team == 0 else 1.0)
+		dir = Vector3(0.0, 0.0, -1.0 if team == 0 else (1.0 if team == 1 else 0.7))
 	return at + dir.normalized() * ARMOUR_SHIFT
 
 
@@ -2660,8 +2906,8 @@ func _go(p: Dictionary, force: bool = false) -> void:
 		var g_pt := _point_of(tgt0)
 		var g_tm := int(p["team"])
 		var g_pi := int(p["pi"])
-		var g_main := int(_last_main.get(g_tm, -1)) == g_pi
-		_push_radio(g_tm, "%d排" % (g_pi + 1),
+		var g_main := is_main_effort(g_tm,g_pi)
+		_push_radio(g_tm, formation_pi_label(g_tm,g_pi),
 			"%s，向 %s 推进" % ["接收主攻命令" if g_main else "协同出发", g_pt if g_pt != "" else "前沿目标"],
 			"atk" if g_main else "info")
 	_add_lineage_stat(int(p["team"]), int(p["pi"]), "pushes", 1)
@@ -2779,7 +3025,7 @@ func _is_broken(p: Dictionary) -> bool:
 	# 读不到成员（类型不匹配/空数组）时不判崩，避免空数据误报伤亡
 	if _live(_members_of(an)).size() <= 0:
 		return false
-	var lim := float(_co_style(int(p["team"]))["stop_loss"])
+	var lim := float(_group_style(int(p["team"]),int(p["pi"]))["stop_loss"])
 	# 突击班已咬住据点 45m 内 -> 提高止损容忍度，避免刚摸圈边就撤回重生
 	var tgt: Vector3 = p.get("target", Vector3.ZERO)
 	var ap := _node_pos(an)
@@ -3186,7 +3432,7 @@ func _dig_in_on_point(p: Dictionary) -> void:
 func _cover_push(p: Dictionary, center: Vector3) -> void:
 	var team := int(p["team"])
 	var foe := _nearest_enemy(team, center)
-	var fwd := Vector3(1.0, 0.0, 0.0) if team == 0 else Vector3(-1.0, 0.0, 0.0)
+	var fwd := Vector3(1.0, 0.0, 0.0) if team == 0 else (Vector3(-1.0, 0.0, 0.0) if team == 1 else Vector3(0.0, 0.0, -1.0))
 	if foe != Vector3.ZERO:
 		var dv := foe - center
 		dv.y = 0.0
@@ -3209,7 +3455,7 @@ func _cover_push(p: Dictionary, center: Vector3) -> void:
 func _enter_hold(p: Dictionary, center: Vector3) -> void:
 	var team := int(p["team"])
 	# 落后时巩固期压到 10 秒：拿下这个点立刻去抢下一个；平时按风格走
-	var hold_sec := HOLD_URGENT_SEC if _is_behind(team) else float(_co_style(team)["hold_sec"])
+	var hold_sec := HOLD_URGENT_SEC if _is_behind(team) else float(_group_style(team,int(p["pi"]))["hold_sec"])
 	_set_phase(p, "HOLD")
 	p["capturing"] = false
 	p["hold_timer"] = hold_sec
@@ -3318,6 +3564,14 @@ func _make_order(p: Dictionary, sq: Node, cmd: int, at: Vector3, prio: int,
 
 
 ## 读取原版 RtsCommander 对某班的当前 job（DIG=1 / REARM=5 / AIR=14 等），避免外挂与原生后勤/空运抢控制
+func _rc_job_age(job: Dictionary) -> float:
+	# 任务 since 属于原版 SimClock，不能减去 Mod 自己的运行时长。
+	var rc := _rts_commander()
+	if rc == null or not rc.has_method("_now") or not job.has("since"):
+		return 0.0
+	return maxf(0.0, float(rc.call("_now")) - float(job["since"]))
+
+
 func _rc_busy_job(sn: Node) -> Dictionary:
 	var rc := _rts_commander()
 	if rc == null:
@@ -3401,10 +3655,10 @@ func _sync_hijacked_squads() -> void:
 				continue
 			var rc_job := _rc_busy_job(sn)
 			var rc_t := int(rc_job.get("task", -1))
-			if rc_t == 5 or rc_t == 14:
+			if rc_t == RC_REARM or rc_t == RC_AIR:
 				continue
-			if rc_t == 1 and not _is_behind(team, 5.0) and not bool(_ls_on.get(team, false)):
-				if roles.get(Role.ASSAULT) != sn and (t - float(rc_job.get("since", t))) < 20.0:
+			if rc_t == RC_DIG and not _is_behind(team, 5.0) and not bool(_ls_on.get(team, false)):
+				if roles.get(Role.ASSAULT) != sn and _rc_job_age(rc_job) < 20.0:
 					continue
 			var sid := sn.get_instance_id()
 			var exp_v: Variant = _cc_expect.get(sid)
@@ -3444,7 +3698,7 @@ func _sync_hijacked_squads() -> void:
 func _commit_squad_command(order: Dictionary) -> bool:
 	_diag["cmd_issued"] += 1
 	var sq: Variant = order.get("sq")
-	if not is_instance_valid(sq) or _live(_members_of(sq as Node)).is_empty():
+	if not _has_live(sq):
 		_diag["drop_dead"] += 1
 		return false
 	var sn := sq as Node
@@ -3457,17 +3711,12 @@ func _commit_squad_command(order: Dictionary) -> bool:
 	if prio >= PRIO_PLATOON:
 		var rc_job := _rc_busy_job(sn)
 		var rc_task := int(rc_job.get("task", -1))
-		if rc_task == 5 or rc_task == 14:
+		if rc_task == RC_REARM or rc_task == RC_AIR:
 			return false
-		if rc_task == 1 and not _is_behind(team, 5.0) and not bool(_ls_on.get(team, false)):
+		if rc_task == RC_DIG and not _is_behind(team, 5.0) and not bool(_ls_on.get(team, false)):
 			var ass_cur: Variant = p.get("roles", {}).get(Role.ASSAULT)
-			if ass_cur != sn and (t - float(rc_job.get("since", t))) < 20.0:
+			if ass_cur != sn and _rc_job_age(rc_job) < 20.0:
 				return false
-	# 连长风格同步到原版弹药节约开关（只写已存在字段，且不碰玩家班/无队号命令）
-	var st_cmd := _co_style(team)
-	if order.has("team") and not bool(sn.get("player")) and _get(sn, "ammo_save") != null:
-		sn.set("ammo_save", bool(st_cmd["ammo_save"]))
-
 	if bool(sn.get("player")) and prio > PRIO_PLAYER and not _is_field_ordered(team, pi):
 		_diag["drop_player_lock"] += 1
 		return false
@@ -3500,6 +3749,11 @@ func _commit_squad_command(order: Dictionary) -> bool:
 				_diag["drop_lower_prio"] += 1
 				return false
 			_diag["player_overridden"] += 1
+
+	# 连长风格同步到原版弹药节约开关（只写已存在字段，且不碰玩家班/无队号命令）
+	var st_cmd := _group_style(team,pi)
+	if order.has("team") and not bool(sn.get("player")) and _get(sn, "ammo_save") != null:
+		sn.set("ammo_save", bool(st_cmd["ammo_save"]))
 
 	var ord_pos: Vector3 = order["pos"]
 	var cmd_i := int(order["cmd"])
@@ -3795,12 +4049,29 @@ func _say_bag_pick(key: String, n: int) -> int:
 	return clampi(idx, 0, n - 1)
 
 
+func _map() -> Dictionary:
+	if _map_info.is_empty() or t - _map_at >= 20.0:
+		_map_info = MAP_INTEL.detect(_game())
+		_map_at = t
+	return _map_info
+
+
+func map_info() -> Dictionary:
+	return _map()
+
+
 ## 选一句：同轨用洗牌袋，一轮内不重复且首尾不相连；池里没该轨就退 norm
 func _pick_line(ev: String, prof: Dictionary, degraded: bool, ctx: Dictionary, style: String = "") -> String:
 	var arr: Variant = []
 	var key := ""
-	# 优先：连长未退化且命中风格专属池
-	if not degraded and not style.is_empty():
+	# 最高优先（55%）：未退化且命中当前战区/地形/气候专属台词
+	if not degraded and randf() < 0.55:
+		var mlines: Array = MAP_INTEL.chain_lines_for(_map(), ev)
+		if not mlines.is_empty():
+			arr = mlines
+			key = ev + ":map_" + String(_map().get("id", ""))
+	# 次优先：连长未退化且命中风格专属池
+	if (not (arr is Array) or (arr as Array).is_empty()) and not degraded and not style.is_empty():
 		var st_tbl: Dictionary = STYLE_LINES.get(style, {})
 		if st_tbl.has(ev):
 			arr = st_tbl[ev]
@@ -3822,6 +4093,16 @@ func _pick_line(ev: String, prof: Dictionary, degraded: bool, ctx: Dictionary, s
 	var line := String(a[idx])
 	if not ctx.is_empty():
 		line = line.format(ctx)
+	if line.contains("{"):
+		var mi_f := _map()
+		if line.contains("{map}"):
+			line = line.replace("{map}", String(mi_f.get("name", "战区")))
+		if line.contains("{title}"):
+			line = line.replace("{title}", String(mi_f.get("title", "前沿阵地")))
+		if line.contains("{landmark}"):
+			line = line.replace("{landmark}", MAP_INTEL.landmark_of(mi_f))
+		if line.contains("{weather}"):
+			line = line.replace("{weather}", MAP_INTEL.weather_word(mi_f))
 	# 安全网：ctx 缺某个键时 format 会把 "{pt}" 原样留在气泡里
 	if line.contains("{"):
 		if _ph_re == null:
@@ -4037,7 +4318,7 @@ func _say_co_ev(team: int, ev: String, prio: int = 1, ctx: Dictionary = {}, forc
 					break
 		if uid == 0:
 			return false
-	return _say_smart(uid, "[连长]", ev, _profile(uid),
+	return _say_smart(uid, "[%s]" % _head_title(team), ev, _profile(uid),
 		bool(c.get("degraded", false)), prio, ctx, String(c.get("style", "")), force_conv)
 
 
@@ -4225,7 +4506,7 @@ func _try_send_med_rest(team: int, pi: int, sq: Node) -> bool:
 	if bool(_ls_on.get(team, false)):
 		return false                      # 背水一战：没得歇
 	# 落后时轻伤不下火线：血线从 55 压到 30；平时按连长风格走
-	var hp_lim := MEDIC_HP_URGENT if _is_behind(team) else float(_co_style(team)["med_hp"])
+	var hp_lim := MEDIC_HP_URGENT if _is_behind(team) else float(_group_style(team,pi)["med_hp"])
 	# 血读不到（0）多半是空班/代理节点，送去只会让排少一个班
 	var ahp := _avg_hp(sq)
 	if ahp <= 5.0 or ahp >= hp_lim:
@@ -4339,12 +4620,20 @@ func _point_of(at: Vector3) -> String:
 
 
 func _posts() -> Array:
-	if t - _posts_at < 10.0:
+	if t - _posts_at < 1.0:
 		return _posts_c
 	_posts_at = t
 	_posts_c.clear()
 	var g := _game()
-	if g != null:
+	if g == null:
+		return _posts_c
+	var root := get_tree().root
+	var hud: Variant = root.get_meta("spec_hud") if root.has_meta("spec_hud") else null
+	if is_instance_valid(hud) and hud.has_method("indexed_nodes"):
+		_posts_c.append_array(hud.call("indexed_nodes", g, "capture_post.gd", 256))
+	else:
+		# 单独挂载指挥链时保留原来的十秒扫描周期。
+		_posts_at = t + 9.0
 		_collect_posts(g, _posts_c)
 	return _posts_c
 
@@ -4438,8 +4727,8 @@ func _score_platoon(team: int, pi: int) -> float:
 	var p := _pl(team, pi)
 	var prof: Dictionary = p["profile"]
 
-	# 1) 战斗力：人数占满编（4 班 16 人）五成 + 凝聚力三成 + 重火力两成
-	var men_r := clampf(float(men) / 16.0, 0.0, 1.0)
+	# 兵力按当前排额定人数归一化。
+	var men_r := clampf(float(men) / float(_formation.platoon_size), 0.0, 1.0)
 	var coh_r := clampf((coh_sum / float(n)) / 100.0, 0.0, 1.0)
 	var fw_r := clampf(fw / 20.0, 0.0, 1.0)
 	var combat := men_r * 0.5 + coh_r * 0.3 + fw_r * 0.2
@@ -4494,46 +4783,19 @@ func _flank_target(centre: Vector3, deg: float, dist: float) -> Vector3:
 
 
 ## 两个排都只剩 1 个班时合并建制，解决 _sq_to_pl 只增不清
-func _merge_weak(team: int) -> void:
-	var pls: Dictionary = chains.get(team, {}).get("platoons", {})
-	var weak: Array = []
-	for pi in pls.keys():
-		var sqs: Variant = (pls[pi] as Dictionary).get("squads", [])
-		if sqs is Array and (sqs as Array).size() <= 1:
-			weak.append(int(pi))
-	if weak.size() < 2:
-		return
-	weak.sort()
-	var to := int(weak[0])
-	for k in range(1, weak.size()):
-		var from := int(weak[k])
-		var from_sqs: Variant = (pls[from] as Dictionary).get("squads", [])
-		if not (from_sqs is Array):
-			continue
-		var to_d: Dictionary = pls[to]
-		var bucket: Array = to_d.get("squads", [])
-		for sq in (from_sqs as Array):
-			if not is_instance_valid(sq):
-				continue
-			_curr_sq_to_pl[(sq as Node).get_instance_id()] = to
-			bucket.append(sq)
-		to_d["squads"] = bucket
-		pls.erase(from)
-		var f_pls: Dictionary = _lineage.get(team, {}).get("pl", {})
-		if f_pls.has(from):
-			var f_arr: Array = f_pls[from]
-			if not f_arr.is_empty():
-				var f_last: Dictionary = f_arr[f_arr.size() - 1]
-				if float(f_last.get("to", -1.0)) < 0.0:
-					f_last["to"] = t
-					f_last["status"] = "合编并入%d排" % (to + 1)
-		_pl_last_men.erase("%d_%d" % [team, from])
-		platoons.erase("%d_%d" % [team, from])
-		var p_to := _pl(team, to)
-		p_to["chain_rev"] = int(p_to.get("chain_rev", 0)) + 1
+func _retire_group(team: int, pi: int, reason: String) -> void:
+	var key := "%d_%d" % [team,pi]
+	var records: Array = _lineage.get(team,{}).get("pl",{}).get(pi,[])
+	if not records.is_empty() and float(records.back().get("to",-1.0)) < 0.0:
+		records.back()["to"] = t
+		records.back()["status"] = reason
+	if reason.begins_with("合编"):
 		_diag["merges"] += 1
-	_say_co_ev(team, "co_merge", 2, {"src": int(weak[weak.size() - 1]) + 1, "dst": to + 1})
-
+	_pl_last_men.erase(key)
+	_prev_uid.erase("pl_" + key)
+	_convs.erase(key)
+	platoons.erase(key)
+	_formation.weak_since.erase(key)
 
 ## 排长中断时，从邻排抽预备队班去掩护
 func _rescue_platoon(p: Dictionary) -> void:
@@ -4623,7 +4885,7 @@ func tag_of(sq: Node) -> String:
 func _tick_watchdog() -> void:
 	if not _has_men():
 		return
-	for team in [0, 1]:
+	for team in _teams():
 		for pi in platoon_ids(team):
 			var p := _pl(team, int(pi))
 			for sq_v in platoon_squads(team, int(pi)):
@@ -4763,16 +5025,9 @@ func _veh_list() -> Array:
 			if is_instance_valid(v) and _veh_ok(v as Node):
 				_veh_c.append(v)
 		return _veh_c
-	# 兜底：树扫描（只在 game 没有 hulls 表时走这条路）
-	var stack: Array = [g]
-	var guard := 0
-	while not stack.is_empty() and guard < 4000:
-		guard += 1
-		var n: Node = stack.pop_back()
-		for c in n.get_children():
-			stack.append(c)
-		if _veh_ok(n):
-			_veh_c.append(n)
+	for v in _scene_nodes(g, "vehicles/vehicle.gd", 2048):
+		if _veh_ok(v):
+			_veh_c.append(v)
 	return _veh_c
 
 
@@ -4884,12 +5139,39 @@ func _all_flags_lost(team: int) -> bool:
 	return true
 
 
-## 非征服模式 / 拿不到 tickets 节点时，开局 60s 后若全旗尽失且兵力不及敌方 40% 也触发残局冲锋危机
+## 非征服模式 / 拿不到 tickets 节点时，开局 60s 后若全旗尽失且兵力不及最强敌方 40% 也触发残局冲锋危机
+func _enemy_alive_max(team: int) -> int:
+	var best := 0
+	for tm in _teams():
+		if tm == team:
+			continue
+		best = maxi(best, _alive_team(tm))
+	return best
+
+
+func _enemy_ticket_max(tk: Variant, team: int) -> float:
+	var best := 0.0
+	for i in range(tk.size()):
+		if i == team:
+			continue
+		best = maxf(best, float(tk[i]))
+	return best
+
+
+func _enemy_bleed_min(bl: Variant, team: int) -> float:
+	var best := INF
+	for i in range(bl.size()):
+		if i == team:
+			continue
+		best = minf(best, float(bl[i]))
+	return 0.0 if best == INF else best
+
+
 func _no_ticket_ls_crisis(team: int, flags_lost: bool) -> bool:
 	if (t - _match_t0) < 60.0 or not flags_lost:
 		return false
 	var my_men := _alive_team(team)
-	var en_men := _alive_team(1 - team)
+	var en_men := _enemy_alive_max(team)
 	return my_men > 0 and en_men >= 15 and float(my_men) <= float(en_men) * 0.40
 
 
@@ -4902,15 +5184,15 @@ func _ticket_ls_crisis(team: int, flags_lost: bool) -> bool:
 	var tv := typeof(tk)
 	if tv != TYPE_ARRAY and tv != TYPE_PACKED_INT32_ARRAY and tv != TYPE_PACKED_FLOAT32_ARRAY and tv != TYPE_PACKED_INT64_ARRAY:
 		return _no_ticket_ls_crisis(team, flags_lost)
-	if tk.size() < 2:
+	if tk.size() <= team or tk.size() < 2:
 		return _no_ticket_ls_crisis(team, flags_lost)
 	var my_t := float(tk[team])
-	var en_t := float(tk[1 - team])
+	var en_t := _enemy_ticket_max(tk, team)
 	# 同时读取原版 RtsConquest.bleed（每秒失血率）：劣势掉血过快时提前进入抢点危机
 	var bleed_bad := false
 	var bl: Variant = cq.get("bleed")
-	if (bl is Array or bl is PackedFloat32Array) and bl.size() >= 2:
-		if float(bl[team]) > float(bl[1 - team]) + 0.08 and my_t <= LS_TICKET_LOW + 12.0:
+	if (bl is Array or bl is PackedFloat32Array) and bl.size() > team and bl.size() >= 2:
+		if float(bl[team]) > _enemy_bleed_min(bl, team) + 0.08 and my_t <= LS_TICKET_LOW + 12.0:
 			bleed_bad = true
 	if (en_t - my_t) >= 40.0:
 		return true
@@ -4926,7 +5208,8 @@ func _ticket_ls_crisis(team: int, flags_lost: bool) -> bool:
 
 
 func _check_last_stand() -> void:
-	for team in [0, 1]:
+	for team in _teams():
+		_ensure_team_state(team)
 		var alive := _alive_team(team)
 		if alive <= 0:
 			continue
@@ -4974,7 +5257,9 @@ func _enter_last_stand(team: int, doomed: bool) -> void:
 			fm_ls.call("clear_platoon_build_orders", _pl(team, int(pi_ls)))
 	_diag["last_stand"] += 1
 	print("[chain] last stand team=%d mode=%s doomed=%s" % [team, mode, str(doomed)])
-	_push_radio(team, "连部", "兵力告急，转入背水一战（%s）" % ("固守" if mode == "hold" else "反扑"), "bad")
+	var mt_ls := String(_map().get("title", ""))
+	var ls_pre := ("「%s」" % mt_ls) if mt_ls != "" else ""
+	_push_radio(team, "连部", "%s兵力告急，转入背水一战（%s）" % [ls_pre, "固守" if mode == "hold" else "反扑"], "bad")
 	_say_co_ev(team, "last_stand_hold" if mode == "hold" else "last_stand_charge", 2, {})
 	var pis := platoon_ids(team)
 	if not pis.is_empty():
@@ -5061,6 +5346,9 @@ var _ai_probed := false
 func _probe_ai_player() -> void:
 	if _ai_probed:
 		return
+	if not FileAccess.file_exists(OS.get_executable_path().get_base_dir().path_join("Defilade-spectator/probe.on")):
+		_ai_probed = true
+		return
 	var g := _game()
 	if g == null:
 		return
@@ -5140,7 +5428,6 @@ func fort_status_at(team: int, center: Vector3) -> Dictionary:
 
 func platoon_hud_summary(team: int) -> Array:
 	var out: Array = []
-	var main_pi := int(_last_main.get(team, -1))
 	for pi_v in platoon_ids(team):
 		var pi := int(pi_v)
 		var p := _pl(team, pi)
@@ -5164,17 +5451,17 @@ func platoon_hud_summary(team: int) -> Array:
 			"live": live_men,
 			"peak": peak,
 			"loss_pct": loss_pct,
-			"is_main": (pi == main_pi),
+			"formation_label":formation_pi_label(team,pi),
+			"is_main": is_main_effort(team,pi),
 		})
 	return out
 
 
 func platoon_tac_lines(team_filter: int = -1) -> Array:
 	var out: Array = []
-	var teams := [team_filter] if (team_filter == 0 or team_filter == 1) else [0, 1]
+	var teams := [team_filter] if (team_filter >= 0 and team_filter <= 2) else _teams()
 	for tm_v in teams:
 		var tm := int(tm_v)
-		var main_pi := int(_last_main.get(tm, -1))
 		for pi_v in platoon_ids(tm):
 			var pi := int(pi_v)
 			var p := _pl(tm, pi)
@@ -5204,20 +5491,25 @@ func platoon_tac_lines(team_filter: int = -1) -> Array:
 					"from": from_p,
 					"to": to_p,
 					"tac": tac,
-					"is_main": (pi == main_pi),
+					"is_main": is_main_effort(tm,pi),
 					"cmd": int(sn.get("cmd")),
 				})
 	return out
 
 
 func reset_match() -> void:
+	_formation.reset()
 	duty.clear()
 	chains.clear()
 	platoons.clear()
 	company = {
 		0: {"uid": 0, "disrupt": 0.0, "degraded": false, "chain_rev": 0},
 		1: {"uid": 0, "disrupt": 0.0, "degraded": false, "chain_rev": 0},
+		2: {"uid": 0, "disrupt": 0.0, "degraded": false, "chain_rev": 0},
 	}
+	_map_info.clear()
+	_map_at = -999.0
+	_map_briefed.clear()
 	_orig_sq_to_pl.clear()
 	_curr_sq_to_pl.clear()
 	_sq_active_order.clear()
@@ -5260,7 +5552,7 @@ func reset_match() -> void:
 	if _orders_mgr_ref != null:
 		_orders_mgr_ref.call("reset")
 	_recruit_team_at.clear()
-	_saving_for_heli = {0: false, 1: false}
+	_saving_for_heli = {0: false, 1: false, 2: false}
 	_heli_pad_cd.clear()
 	_recruit_at = t + 18.0
 	_next_refresh = t
@@ -5272,88 +5564,76 @@ func reset_match() -> void:
 	_pending.clear()
 	_manual.clear()
 	_start_men.clear()
-	_ls_on = {0: false, 1: false}
-	_ls_mode = {0: "", 1: ""}
+	_ls_on = {0: false, 1: false, 2: false}
+	_ls_mode = {0: "", 1: "", 2: ""}
 	_say_cd.clear()
 	_skip_logged.clear()
 	_distress_at.clear()
 	_med_smoke_at.clear()
 	_state_at = -99.0
-	_lineage = {0: {"co": [], "pl": {}}, 1: {"co": [], "pl": {}}}
+	_lineage = {0: {"co": [], "pl": {}}, 1: {"co": [], "pl": {}}, 2: {"co": [], "pl": {}}}
 	_pl_last_men.clear()
 
 
 func _conq() -> Node:
-	if _conq_ref != null and is_instance_valid(_conq_ref):
+	if _attached(_conq_ref):
 		return _conq_ref
 	if t < _conq_at:
 		return null
 	_conq_at = t + 5.0
-	# 优先走 SupplyNet.rts_conquest 原生直连（RtsConquest 通常挂在 Supply 节点下）
-	var sn := _supply_net()
-	if sn != null:
-		var scv: Variant = sn.get("rts_conquest")
-		if scv is Node and is_instance_valid(scv as Object):
-			_conq_ref = scv as Node
-			return _conq_ref
-		# 非征服/沙盒模式：SupplyNet 已就绪且开局 >20s 仍无 rts_conquest，拉长复查间隔避免每 5s 全树扫节点
-		if (t - _match_t0) > 20.0:
-			_conq_at = t + 20.0
-			return null
-	# 其次问 HUD（HUD 的取票链路实测通）
-	var root := get_tree().root
-	if root.has_meta("spec_hud"):
-		var hud: Variant = root.get_meta("spec_hud")
-		if hud != null and is_instance_valid(hud as Object):
-			var hc: Variant = (hud as Object).get("_conq")
-			if hc != null and is_instance_valid(hc as Object):
-				_conq_ref = hc as Node
-				return _conq_ref
 	var g := _game()
 	if g == null:
 		return null
-	var cv: Variant = g.get("conquest")
-	if cv is Node and is_instance_valid(cv as Object):
-		_conq_ref = cv as Node
-		return _conq_ref
-	_conq_ref = _find_script_node(g, "rts_conquest.gd")
-	if _conq_ref == null and sn != null:
-		_conq_ref = _find_script_node(sn, "rts_conquest.gd")
+	# 沙盒没有票数是正常情况。按正式版接口和索引查询，不遍历所有节点找 tickets。
+	var sn := _supply_net()
+	if sn != null:
+		_conq_ref = _attached_child(sn, "rts_conquest")
+		if _conq_ref != null:
+			return _conq_ref
+	_conq_ref = _attached_child(g, "conquest")
 	if _conq_ref == null:
-		_conq_ref = _find_tickets_node(g)
-	if _conq_ref == null and sn != null:
-		_conq_ref = _find_tickets_node(sn)
+		_conq_ref = _find_script_node(g, "rts_conquest.gd")
+	if _conq_ref == null and sn != null and not g.is_ancestor_of(sn):
+		_conq_ref = _find_script_node(sn, "rts_conquest.gd")
 	return _conq_ref
 
 
+func _attached(n: Node) -> bool:
+	return is_instance_valid(n) and n.is_inside_tree() and not n.is_queued_for_deletion()
+
+
+func _attached_child(parent: Node, key: String) -> Node:
+	var value: Variant = parent.get(key)
+	if typeof(value) == TYPE_OBJECT and is_instance_valid(value) and value is Node and _attached(value):
+		return value as Node
+	return null
+
+
+func _scene_nodes(scope: Node, script_name: String, cap: int) -> Array:
+	var root := get_tree().root
+	var hud: Variant = root.get_meta("spec_hud") if root.has_meta("spec_hud") else null
+	if is_instance_valid(hud) and hud.has_method("indexed_nodes"):
+		return hud.call("indexed_nodes", scope, script_name, cap)
+	# 独立指挥链没有 HUD 时，保留有限搜索。游标单向前移，队列总长受限。
+	var out := []
+	var queue: Array[Node] = [scope]
+	var cursor := 0
+	while cursor < queue.size() and out.size() < cap:
+		var cur := queue[cursor]
+		cursor += 1
+		if not _attached(cur):
+			continue
+		var sc := cur.get_script() as Script
+		if sc != null and sc.resource_path.ends_with(script_name):
+			out.append(cur)
+		for i in mini(cur.get_child_count(), 4000 - queue.size()):
+			queue.append(cur.get_child(i))
+	return out
+
+
 func _find_script_node(root: Node, script_name: String) -> Node:
-	var q: Array = [root]
-	var guard := 0
-	while not q.is_empty() and guard < 4000:
-		var cur: Variant = q.pop_front()
-		guard += 1
-		if not is_instance_valid(cur):
-			continue
-		var sc: Variant = (cur as Node).get_script()
-		if sc != null and String((sc as Script).resource_path).ends_with(script_name):
-			return cur as Node
-		for c in (cur as Node).get_children():
-			q.append(c)
-	return null
-
-
-## 兜底：不认脚本名，直接看谁身上有 tickets 数组（版本改名也找得到）
-func _find_tickets_node(root: Node) -> Node:
-	# find_children 一次拿全后代（含不可见），比手写 BFS 快且没有节点数上限
-	for n in root.find_children("*", "", true, false):
-		if not is_instance_valid(n):
-			continue
-		var tv: Variant = n.get("tickets")
-		var tp := typeof(tv)
-		if tv != null and (tp == TYPE_ARRAY or tp == TYPE_PACKED_INT32_ARRAY or tp == TYPE_PACKED_FLOAT32_ARRAY or tp == TYPE_PACKED_INT64_ARRAY):
-			if tv.size() >= 2:
-				return n as Node
-	return null
+	var nodes := _scene_nodes(root, script_name, 1)
+	return null if nodes.is_empty() else nodes[0]
 
 
 var _behind_cache := {}   # "team:diff" -> {"v": bool, "at": t}
@@ -5365,17 +5645,20 @@ func _is_behind_no_tickets(team: int, diff: float, key: String) -> bool:
 		_behind_cache[key] = {"v": false, "at": t}
 		return false
 	var my_flags := 0
-	var en_flags := 0
+	var en_flag_map := {}
 	for pv in _post_views():
 		if bool((pv as Dictionary).get("dead", false)):
 			continue
 		var ft := int((pv as Dictionary).get("team", -2))
 		if ft == team:
 			my_flags += 1
-		elif ft == 1 - team:
-			en_flags += 1
+		elif ft >= 0 and ft != team:
+			en_flag_map[ft] = int(en_flag_map.get(ft, 0)) + 1
+	var en_flags := 0
+	for fk in en_flag_map.keys():
+		en_flags = maxi(en_flags, int(en_flag_map[fk]))
 	var my_men := _alive_team(team)
-	var en_men := _alive_team(1 - team)
+	var en_men := _enemy_alive_max(team)
 	var v := false
 	if diff >= TICKET_URGENT_DIFF:
 		# 紧急抢点线：据点落后 >=2 面，或少旗且兵力不及敌方 65%，或兵力跌破敌方 55%
@@ -5403,15 +5686,15 @@ func _is_behind(team: int, diff: float = TICKET_URGENT_DIFF) -> bool:
 	var tv := typeof(tk)
 	if tv != TYPE_ARRAY and tv != TYPE_PACKED_INT32_ARRAY and tv != TYPE_PACKED_FLOAT32_ARRAY and tv != TYPE_PACKED_INT64_ARRAY:
 		return _is_behind_no_tickets(team, diff, key)
-	if tk.size() < 2:
+	if tk.size() <= team or tk.size() < 2:
 		return _is_behind_no_tickets(team, diff, key)
 	var my_t := float(tk[team])
-	var en_t := float(tk[1 - team])
-	# 票数从 150 往下掉：落后者我方剩余 <= TICKET_PANIC_LOW(48) 且比敌少 >= 8 票，或失血率显著劣势且已落后 >= 5 票即触发抢点
+	var en_t := _enemy_ticket_max(tk, team)
+	# 票数从 150 往下掉：落后者我方剩余 <= TICKET_PANIC_LOW(48) 且比最强敌少 >= 8 票，或失血率显著劣势且已落后 >= 5 票即触发抢点
 	var bleed_behind := false
 	var bl: Variant = cq.get("bleed")
-	if (bl is Array or bl is PackedFloat32Array) and bl.size() >= 2:
-		if float(bl[team]) > float(bl[1 - team]) + 0.08 and (en_t - my_t) >= 5.0:
+	if (bl is Array or bl is PackedFloat32Array) and bl.size() > team and bl.size() >= 2:
+		if float(bl[team]) > _enemy_bleed_min(bl, team) + 0.08 and (en_t - my_t) >= 5.0:
 			bleed_behind = true
 	var v := (en_t - my_t >= diff) or (my_t <= TICKET_PANIC_LOW and en_t - my_t >= 8.0) or bleed_behind
 	_behind_cache[key] = {"v": v, "at": t}
@@ -5420,7 +5703,7 @@ func _is_behind(team: int, diff: float = TICKET_URGENT_DIFF) -> bool:
 
 ## -------------------------------- AI 特种部队 / 直升机招募权重干预
 func _rts_commander() -> Node:
-	if _rc_c != null and is_instance_valid(_rc_c):
+	if _attached(_rc_c):
 		return _rc_c
 	if t < _rc_at:
 		return null
@@ -5443,7 +5726,7 @@ func _rts_commander() -> Node:
 
 
 func _supply_net() -> Node:
-	if _net_c != null and is_instance_valid(_net_c):
+	if _attached(_net_c):
 		return _net_c
 	if t < _net_at:
 		return null
@@ -5451,9 +5734,10 @@ func _supply_net() -> Node:
 	var g := _game()
 	if g == null:
 		return null
-	var nv: Variant = g.get("supply_net")
-	if nv is Node and is_instance_valid(nv as Object):
-		_net_c = nv as Node
+	_net_c = _attached_child(g, "supply")
+	if _net_c == null:
+		_net_c = _attached_child(g, "supply_net")
+	if _net_c != null:
 		return _net_c
 	var root := get_tree().root if get_tree() != null else null
 	if root != null:
@@ -5571,7 +5855,8 @@ func _tick_ai_recruit() -> void:
 		return
 	_discover_recruit_pairs(rc)
 	var net := _supply_net()
-	for tm in [0, 1]:
+	for tm in _teams():
+		_ensure_team_state(tm)
 		if _team_has_player(tm):
 			continue
 		if t - float(_recruit_team_at.get(tm, -999.0)) < RECRUIT_CD:
@@ -5748,34 +6033,45 @@ func _try_heli_budget(tm: int, rc: Node, net: Node, pers: Variant, bal: float, m
 
 
 ## 这个班还有没有活人（角色槽里可能还挂着已打光的班）
+func _combat_ready(u: Variant) -> bool:
+	return is_instance_valid(u) and not bool(u.get("dead")) and not bool(u.get("downed")) and not bool(u.get("retired")) and not bool(u.get("surrendered")) and not bool(u.get("cuffed"))
+
+
+func _member_body(brain: Variant) -> Node:
+	if not is_instance_valid(brain) or not (brain is Node):
+		return null
+	var body: Variant = brain.get("body")
+	if is_instance_valid(body) and body is Node:
+		return body as Node
+	var cur := brain as Node
+	for depth in 4:
+		if cur == null:
+			break
+		if cur.get("hp") != null:
+			return cur
+		cur = cur.get_parent()
+	return null
+
+
 func _has_live(sq: Variant) -> bool:
 	if not is_instance_valid(sq):
 		return false
-	return not _live(_members_of(sq as Node)).is_empty()
+	var members: Variant = sq.get("members")
+	if members is Array:
+		for brain in members:
+			if _combat_ready(_member_body(brain)):
+				return true
+	return false
 
 
 func _members_of(sq: Node) -> Array:
-	var m: Variant = sq.get("members")
-	if not (m is Array):
-		return []
-	var out: Array = []
-	for e in (m as Array):
-		if e == null or not is_instance_valid(e) or not (e is Object):
-			continue
-		var n := e as Node
-		# squad.members 存的是 Brain（soldier_brain.gd 子节点），不是士兵根；
-		# 向上爬到带 hp 的节点，和 HUD 的 _as_soldier 同一套判定
-		var cur: Node = n
-		var depth := 0
-		while cur != null and depth < 4:
-			if cur.get("hp") != null:
-				break
-			cur = cur.get_parent()
-			depth += 1
-		if cur == null:
-			cur = n
-		if not out.has(cur):
-			out.append(cur)
+	var members: Variant = sq.get("members")
+	var out := []
+	if members is Array:
+		for brain in members:
+			var body := _member_body(brain)
+			if body != null and not out.has(body):
+				out.append(body)
 	return out
 
 
@@ -5791,15 +6087,10 @@ func _supp_count(sq: Node) -> int:
 
 
 func _live(members: Array) -> Array:
-	var out: Array = []
+	var out := []
 	for u in members:
-		if not is_instance_valid(u):
-			continue
-		if bool(_get(u, "dead")) or bool(_get(u, "retired")):
-			continue
-		if bool(_get(u, "surrendered")) or bool(_get(u, "cuffed")):
-			continue
-		out.append(u)
+		if _combat_ready(u):
+			out.append(u)
 	return out
 
 
@@ -6087,8 +6378,9 @@ func _append_lineage_line(arr: Array, prefix: String) -> void:
 
 func _append_lineage_report() -> void:
 	_log_buf.append("---------- 指挥官更换世系 ----------")
-	for tm in [0, 1]:
-		var tname := "蓝方" if tm == 0 else "红方"
+	for tm in _teams():
+		_ensure_team_state(tm)
+		var tname := _team_label(tm)
 		var data: Dictionary = _lineage.get(tm, {})
 		var co_list: Array = data.get("co", [])
 		_log_buf.append("[%s] 连长世系 (%d任)" % [tname, co_list.size()])

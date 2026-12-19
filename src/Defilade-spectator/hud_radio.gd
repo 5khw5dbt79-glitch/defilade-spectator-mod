@@ -25,9 +25,11 @@ var _wrap: PanelContainer = null
 var _team_btn: Button = null
 var _feed_lbl: RichTextLabel = null
 var _pl_lbl: RichTextLabel = null
+var _map_lbl: Label = null
+var _prev_map := ""
 
 var _items: Array = []
-var _team_filter := -1        # -1=跟随左侧观察 Tab，0=仅蓝，1=仅红，2=双方
+var _team_filter := -1        # -1=跟随左侧观察 Tab，0=队0，1=队1，2=队2(叛军)，3=全部
 var _last_eff_team := 0
 var _prev_feed := ""
 var _prev_pl := ""
@@ -61,7 +63,7 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 	ttl.text = "COMMAND RADIO"
 	ttl.tooltip_text = "指挥电台 · by " + MOD_AUTHOR
 	ttl.add_theme_font_size_override("font_size", 10)
-	ttl.add_theme_color_override("font_color", Color(0.95, 0.78, 0.35, 0.96))
+	ttl.add_theme_color_override("font_color", Color(0.933, 0.808, 0.557, 0.96))
 	ttl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_child(ttl)
 
@@ -73,12 +75,19 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 	live_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_child(live_lbl)
 
-	_team_btn = hud.call("_make_chip_btn", "跟随", "切换指挥电台筛选（跟随/蓝方/红方/全部）", false, _cycle_team_filter) as Button
+	_team_btn = hud.call("_make_chip_btn", "跟随", "切换指挥电台筛选（跟随/各阵营/全部）", false, _cycle_team_filter) as Button
 	bar.add_child(_team_btn)
 	bar.add_child(hud.call("_make_chip_btn", "×", "关闭指挥电台面板（可从 U 面板重新打开）", false, _close_panel) as Button)
 
 	if hair_script is Script:
 		col.add_child((hair_script as Script).new())
+
+	_map_lbl = Label.new()
+	_map_lbl.text = "战区识别中…"
+	_map_lbl.add_theme_font_size_override("font_size", 9)
+	_map_lbl.add_theme_color_override("font_color", Color(0.933, 0.808, 0.557, 0.90))
+	_map_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(_map_lbl)
 
 	_feed_lbl = hud.call("_make_rtl", 10) as RichTextLabel
 	_feed_lbl.custom_minimum_size = Vector2(296.0, 56.0)
@@ -97,24 +106,59 @@ func build_ui(hud: Node, root: Control, hair_script: Variant) -> PanelContainer:
 	return _wrap
 
 
+func _team_count() -> int:
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("_team_count"):
+		return maxi(int(_hud.call("_team_count")), 2)
+	return 2
+
+
+func _team_label(tm: int) -> String:
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("_team_label"):
+		return String(_hud.call("_team_label", tm))
+	match tm:
+		0:
+			return "蓝方"
+		1:
+			return "红方"
+		2:
+			return "叛军"
+		_:
+			return "队%d" % tm
+
+
+func _team_hex(tm: int) -> String:
+	if _hud != null and is_instance_valid(_hud) and _hud.has_method("_team_hex"):
+		return String(_hud.call("_team_hex", tm))
+	match tm:
+		0:
+			return "59a8ff"
+		1:
+			return "e86452"
+		2:
+			return "3dd161"
+		_:
+			return "b9d2e6"
+
+
 func _cycle_team_filter() -> void:
+	var n_teams := _team_count()
 	match _team_filter:
 		-1:
 			_team_filter = 0
 		0:
 			_team_filter = 1
 		1:
-			_team_filter = 2
+			_team_filter = 2 if n_teams >= 3 else 3
+		2:
+			_team_filter = 3
 		_:
 			_team_filter = -1
 	if _team_btn != null and is_instance_valid(_team_btn):
 		var lbl := "跟随"
-		if _team_filter == 0:
-			lbl = "蓝方"
-		elif _team_filter == 1:
-			lbl = "红方"
-		elif _team_filter == 2:
-			lbl = "双方"
+		if _team_filter == 3:
+			lbl = "全部"
+		elif _team_filter >= 0:
+			lbl = _team_label(_team_filter)
 		_team_btn.text = lbl
 	_prev_feed = ""
 	_prev_pl = ""
@@ -129,6 +173,9 @@ func reset() -> void:
 	_items.clear()
 	_prev_feed = ""
 	_prev_pl = ""
+	_prev_map = ""
+	if _map_lbl != null and is_instance_valid(_map_lbl):
+		_map_lbl.text = "战区识别中…"
 	if _feed_lbl != null and is_instance_valid(_feed_lbl):
 		_feed_lbl.text = "[color=#7b8894]待命中 · 等待连排级战术播报…[/color]"
 	if _pl_lbl != null and is_instance_valid(_pl_lbl):
@@ -179,20 +226,34 @@ func tick(ch: Variant, tab_team: int) -> void:
 			while _items.size() > RADIO_MAX_BUF:
 				_items.remove_at(0)
 
+	var n_t := _team_count()
 	var eff := _team_filter if _team_filter >= 0 else tab_team
-	_last_eff_team = eff
+	if eff == 2 and n_t < 3:
+		eff = 3
+	_last_eff_team = -1 if eff == 3 else eff
 
 	if _wrap == null or not is_instance_valid(_wrap) or not _wrap.visible:
 		return
+
+	# 0. 刷新战区名称与专属称号条
+	if _map_lbl != null and is_instance_valid(_map_lbl) and ch != null and is_instance_valid(ch as Object) and (ch as Object).has_method("map_info"):
+		var mi_v: Variant = (ch as Object).call("map_info")
+		if mi_v is Dictionary and not (mi_v as Dictionary).is_empty():
+			var mi := mi_v as Dictionary
+			var mt := "%s  [%s]" % [String(mi.get("display", "未知战区")), String(mi.get("tag", ""))]
+			if mt != _prev_map:
+				_prev_map = mt
+				_map_lbl.text = mt
+				_map_lbl.tooltip_text = String(mi.get("brief", ""))
 
 	# 1. 刷新关键电台条（最多 4 条）
 	var lines := PackedStringArray()
 	for i in range(_items.size() - 1, -1, -1):
 		var d := _items[i] as Dictionary
 		var tm := int(d.get("team", 0))
-		if eff != 2 and tm != eff:
+		if eff != 3 and tm != eff:
 			continue
-		var tc := "59a8ff" if tm == 0 else "e86452"
+		var tc := _team_hex(tm)
 		var mc := _kind_col(String(d.get("kind", "info")))
 		var who := String(d.get("who", "连部"))
 		var msg := String(d.get("msg", ""))
@@ -214,13 +275,18 @@ func tick(ch: Variant, tab_team: int) -> void:
 	# 2. 刷新排级状态与战果标签
 	var pl_bb := ""
 	if ch != null and is_instance_valid(ch as Object) and (ch as Object).has_method("platoon_hud_summary"):
-		var show_teams := [0, 1] if eff == 2 else [eff]
+		var show_teams: Array = []
+		if eff == 3:
+			for ti in range(n_t):
+				show_teams.append(ti)
+		else:
+			show_teams.append(eff)
 		var rows := PackedStringArray()
 		for tm_i in show_teams:
 			var sum_v: Variant = (ch as Object).call("platoon_hud_summary", int(tm_i))
 			if not (sum_v is Array):
 				continue
-			var tcol := "59a8ff" if int(tm_i) == 0 else "e86452"
+			var tcol := _team_hex(int(tm_i))
 			for pd_v in (sum_v as Array):
 				if not (pd_v is Dictionary):
 					continue
@@ -232,8 +298,8 @@ func tick(ch: Variant, tab_team: int) -> void:
 				var loss := int(pd.get("loss_pct", 0))
 				var main_tag := "·主" if bool(pd.get("is_main", false)) else ""
 				var target_s := ("→" + pt) if pt != "" else "待命"
-				rows.append("[color=#%s]%d排%s[/color] [color=#%s][%s][/color] [color=#b9cad8]%s[/color] [color=#7e93a4]损%d%%[/color]" % [
-					tcol, pi + 1, main_tag, _tac_col(tac), tlbl, target_s, loss
+				rows.append("[color=#%s]%s%s[/color] [color=#%s][%s][/color] [color=#b9cad8]%s[/color] [color=#7e93a4]损%d%%[/color]" % [
+					tcol, str(pd.get("formation_label","%d排" % (pi+1))), main_tag, _tac_col(tac), tlbl, target_s, loss
 				])
 		if rows.is_empty():
 			pl_bb = "[color=#7b8894]等待指挥链完成建制编排…[/color]"
@@ -245,19 +311,46 @@ func tick(ch: Variant, tab_team: int) -> void:
 
 
 func _draw_dashed(c: Control, a: Vector2, b: Vector2, col: Color, width: float, dash: float = 6.0, gap: float = 4.0) -> void:
+	# 贴近相机时投影可能跨越数百万像素。先裁到画布，再批量提交虚线。
+	if not a.is_finite() or not b.is_finite() or dash <= 0.0 or gap < 0.0:
+		return
 	var dv := b - a
 	var dist := dv.length()
-	if dist < 2.0:
+	if not is_finite(dist) or dist < 2.0:
 		return
 	var dir := dv / dist
-	var cur := 0.0
-	while cur < dist:
-		var nxt := minf(cur + dash, dist)
-		c.draw_line(a + dir * cur, a + dir * nxt, col, width, true)
-		cur = nxt + gap
+	var first := 0.0
+	var last := dist
+	for axis in 2:
+		var lo := -width - a[axis]
+		var hi := c.size[axis] + width - a[axis]
+		if absf(dir[axis]) < 0.0000001:
+			if lo > 0.0 or hi < 0.0:
+				return
+			continue
+		var t0 := lo / dir[axis]
+		var t1 := hi / dir[axis]
+		first = maxf(first, minf(t0, t1))
+		last = minf(last, maxf(t0, t1))
+	if last <= first:
+		return
+	var stride := dash + gap
+	var cur := floorf(first / stride) * stride
+	var segments := PackedVector2Array()
+	for i in mini(2048, ceili((last - cur) / stride)):
+		var start := maxf(first, cur)
+		var stop := minf(last, cur + dash)
+		if stop > start:
+			segments.append(a + dir * start)
+			segments.append(a + dir * stop)
+		cur += stride
+	if not segments.is_empty():
+		c.draw_multiline(segments, col, width, true)
 
 
 func _draw_arrow_head(c: Control, a: Vector2, b: Vector2, col: Color, sz: float = 5.0) -> void:
+	if not a.is_finite() or not b.is_finite() or not Rect2(Vector2.ZERO, c.size).grow(sz * 2.0).has_point(b):
+		return
 	var dv := b - a
 	if dv.length_squared() < 4.0:
 		return
@@ -275,7 +368,7 @@ func paint_minimap_tactical(c: Control, frame: Rect2, wb: Rect2, ch: Variant, sh
 	var font := c.get_theme_default_font()
 
 	if show_tac and (ch as Object).has_method("platoon_tac_lines"):
-		var tv: Variant = (ch as Object).call("platoon_tac_lines", -1)
+		var tv: Variant = (ch as Object).call("platoon_tac_lines", _last_eff_team)
 		if tv is Array:
 			for ln_v in (tv as Array):
 				if not (ln_v is Dictionary):
@@ -307,7 +400,7 @@ func paint_minimap_tactical(c: Control, frame: Rect2, wb: Rect2, ch: Variant, sh
 				continue
 			var pd := p_v as Dictionary
 			var fl := int(pd.get("flag", -1))
-			if fl != 0 and fl != 1:
+			if fl < 0 or fl > 2:
 				continue
 			var fv: Variant = (ch as Object).call("fort_status_at", fl, pd.get("pos", Vector3.ZERO))
 			if not (fv is Dictionary):
@@ -351,17 +444,24 @@ func paint_world_tactical(c: Control, cam: Camera3D, ch: Variant, show_tac: bool
 					continue
 				if role == ROLE_ASSAULT:
 					var w3 := 2.0 if bool(ln.get("is_main", false)) else 1.3
-					var c3 := Color(0.95, 0.36, 0.28, 0.58 if bool(ln.get("is_main", false)) else 0.36)
+					var c3 := Color(0.95, 0.36, 0.28, 0.72 if bool(ln.get("is_main", false)) else 0.46)
+					c.draw_line(sp0, sp1, Color(0.0, 0.0, 0.0, 0.28), w3 + 1.8, true)
 					c.draw_line(sp0, sp1, c3, w3, true)
 					_draw_arrow_head(c, sp0, sp1, c3, 7.0)
 				elif role == ROLE_SUPPRESS:
-					_draw_dashed(c, sp0, sp1, Color(0.95, 0.78, 0.30, 0.45), 1.2, 8.0, 6.0)
+					_draw_dashed(c, sp0, sp1, Color(0.0, 0.0, 0.0, 0.22), 2.8, 8.0, 6.0)
+					_draw_dashed(c, sp0, sp1, Color(0.98, 0.76, 0.32, 0.62), 1.3, 8.0, 6.0)
 				elif role == ROLE_SMOKE:
-					_draw_dashed(c, sp0, sp1, Color(0.70, 0.76, 0.84, 0.38), 1.1, 6.0, 6.0)
+					_draw_dashed(c, sp0, sp1, Color(0.0, 0.0, 0.0, 0.20), 2.4, 6.0, 6.0)
+					_draw_dashed(c, sp0, sp1, Color(0.76, 0.80, 0.86, 0.48), 1.1, 6.0, 6.0)
 				elif role == ROLE_RESERVE:
-					c.draw_rect(Rect2(sp1 - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), Color(0.36, 0.72, 0.98, 0.60), false, 1.3)
+					c.draw_rect(Rect2(sp1 - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), Color(0.055, 0.052, 0.047, 0.66))
+					c.draw_rect(Rect2(sp1 - Vector2(5.0, 5.0), Vector2(10.0, 10.0)), Color(0.45, 0.76, 0.98, 0.75), false, 1.1)
 					if font != null:
-						c.draw_string(font, sp1 + Vector2(8.0, 4.0), "备", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.36, 0.72, 0.98, 0.75))
+						var br := Rect2(sp1 + Vector2(8.0, -7.0), Vector2(16.0, 14.0))
+						c.draw_rect(br, Color(0.055, 0.052, 0.047, 0.74))
+						c.draw_rect(Rect2(br.position, Vector2(2.0, br.size.y)), Color(0.45, 0.76, 0.98, 0.90))
+						c.draw_string(font, br.position + Vector2(4.5, 10.5), "备", HORIZONTAL_ALIGNMENT_LEFT, -1, 9, Color(0.95, 0.95, 0.93, 0.95))
 
 	if font != null and (ch as Object).has_method("fort_status_at"):
 		for p_v in points:
@@ -369,7 +469,7 @@ func paint_world_tactical(c: Control, cam: Camera3D, ch: Variant, show_tac: bool
 				continue
 			var pd := p_v as Dictionary
 			var fl := int(pd.get("flag", -1))
-			if fl != 0 and fl != 1:
+			if fl < 0 or fl > 2:
 				continue
 			var wpos: Vector3 = pd.get("pos", Vector3.ZERO)
 			if cam.is_position_behind(wpos):
@@ -388,10 +488,12 @@ func paint_world_tactical(c: Control, cam: Camera3D, ch: Variant, show_tac: bool
 				continue
 			var tag := "工事 %d/%d" % [done, tot] if tot > 0 else "建筑加固"
 			if tot > 0 and house:
-				tag += "+屋"
-			var tw := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
-			var r := Rect2(sp + Vector2(-tw * 0.5 - 4.0, 14.0), Vector2(tw + 8.0, 14.0))
-			var c_fg := Color(0.45, 0.92, 0.56, 0.95) if (tot > 0 and done >= tot) else Color(0.95, 0.78, 0.35, 0.95)
-			c.draw_rect(r, Color(0.05, 0.06, 0.08, 0.78))
-			c.draw_rect(r, Color(c_fg.r, c_fg.g, c_fg.b, 0.65), false, 1.0)
-			c.draw_string(font, r.position + Vector2(4.0, 11.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, c_fg)
+				tag += " · 屋"
+			var tw := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			var r := Rect2(sp + Vector2(-tw * 0.5 - 8.0, 14.0), Vector2(tw + 16.0, 18.0))
+			var c_fg := Color(0.50, 0.88, 0.60, 0.96) if (tot > 0 and done >= tot) else Color(0.933, 0.808, 0.557, 0.96)
+			# 对齐原版「村庄 · 红方 · +30%」胶囊：轻烟熏底 + 左侧 2.5px 竖色条 + 柔白文字
+			c.draw_rect(r, Color(0.055, 0.052, 0.047, 0.74))
+			c.draw_rect(r, Color(1.0, 1.0, 1.0, 0.12), false, 1.0)
+			c.draw_rect(Rect2(r.position.x, r.position.y + 2.0, 2.5, r.size.y - 4.0), c_fg)
+			c.draw_string(font, r.position + Vector2(8.5, 13.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.955, 0.958, 0.955, 0.96))

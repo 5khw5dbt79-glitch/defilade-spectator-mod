@@ -10,6 +10,7 @@ extends RefCounted
 ##   for r in reqs: hud.show_line(r["unit"], r["text"], r["pool"], r["prio"])
 
 const DATA = preload("res://Defilade-spectator/dialogue_data.gd")
+const MAP_INTEL = preload("res://Defilade-spectator/map_intel.gd")
 
 const LINE_COOL := 120.0     # 同句全局冷却
 const UNIT_MEM := 8          # 单兵最近 8 句不重复
@@ -83,7 +84,7 @@ var _team_c: Dictionary = {}
 var _ne_cache: Dictionary = {}
 var _mate_cache: Dictionary = {}
 var _team_mem: Dictionary = {}
-var _live_by_team: Dictionary = {0: [], 1: []}
+var _live_by_team: Dictionary = {0: [], 1: [], 2: []}
 var _pool_index: Dictionary = {}
 var _pool_emo_sets: Dictionary = {}
 var _top_rank_uid: Dictionary = {}
@@ -97,6 +98,8 @@ var _chain_ck := false        # command_chain 是否接管军官频道
 var _chain_ck_at := -999.0
 var _sig_hooked := {}         # unit instance_id -> true（已挂载原版事件信号）
 var _sig_queue: Array = []    # 信号回调缓存队列，tick() 内统一出队推动对话
+var _map_info: Dictionary = {}
+var _map_at := -999.0
 
 
 func _init() -> void:
@@ -191,7 +194,7 @@ func reset() -> void:
 	_living = 0
 	_living_prev = 0
 	_live_cache.clear()
-	_live_by_team = {0: [], 1: []}
+	_live_by_team = {0: [], 1: [], 2: []}
 	_live_at = -999.0
 	_air_at = 60.0
 	_drone_ok = _drone_on
@@ -202,6 +205,8 @@ func reset() -> void:
 	_ne_cache.clear()
 	_sig_hooked.clear()
 	_sig_queue.clear()
+	_map_info.clear()
+	_map_at = -999.0
 	_mate_cache.clear()
 	_team_mem.clear()
 	_top_rank_uid.clear()
@@ -246,12 +251,13 @@ func tick(units: Array, vehicles: Array, dt: float, sur: Variant, game: Node) ->
 	_living_prev = _living
 	_living = 0
 	_live_cache.clear()
-	_live_by_team = {0: [], 1: []}
+	_live_by_team = {0: [], 1: [], 2: []}
 	_team_c.clear()
 	_ne_cache.clear()
-	_sig_hooked.clear()
-	_sig_queue.clear()
 	_mate_cache.clear()
+	if _t - _map_at >= 15.0 or _map_info.is_empty():
+		_map_info = MAP_INTEL.detect(_game)
+		_map_at = _t
 	if _t >= _drone_chk:
 		_drone_chk = _t + 2.0
 		_refresh_drone(units)
@@ -273,7 +279,9 @@ func tick(units: Array, vehicles: Array, dt: float, sur: Variant, game: Node) ->
 			alive_side[side] = int(alive_side.get(side, 0)) + 1
 			_living += 1
 			_live_cache.append(u)
-			if side == 0 or side == 1:
+			if side >= 0 and side <= 2:
+				if not _live_by_team.has(side):
+					_live_by_team[side] = []
 				(_live_by_team[side] as Array).append(u)
 	_drain_signal_queue(out)
 	_live_at = _t
@@ -829,11 +837,13 @@ func _roll_low(units: Array, vehicles: Array, out: Array) -> void:
 
 	var spot_cd_ready := {
 		0: _t - float(_spot_team_at.get(0, -999.0)) > 55.0,
-		1: _t - float(_spot_team_at.get(1, -999.0)) > 55.0
+		1: _t - float(_spot_team_at.get(1, -999.0)) > 55.0,
+		2: _t - float(_spot_team_at.get(2, -999.0)) > 55.0
 	}
 	var veh_cd_ready := {
 		0: _t - float(_veh_team_at.get(0, -999.0)) > 60.0,
-		1: _t - float(_veh_team_at.get(1, -999.0)) > 60.0
+		1: _t - float(_veh_team_at.get(1, -999.0)) > 60.0,
+		2: _t - float(_veh_team_at.get(2, -999.0)) > 60.0
 	}
 	var has_active_veh := not vehicles.is_empty()
 	var chain_on := _chain_active()
@@ -1035,22 +1045,25 @@ func _spotted(u: Node) -> bool:
 		return false
 	var p: Dictionary = _prof.get(u.get_instance_id(), {})
 	var team := int(p.get("team", -1))
-	if team != 0 and team != 1:
+	if team < 0 or team > 2:
 		return false
 	var up := (u as Node3D).global_position
 	var r2 := SPOT_RANGE * SPOT_RANGE
-	for m in (_live_by_team.get(1 - team, []) as Array):
-		if not (m is Node3D):
+	for tk in _live_by_team.keys():
+		if int(tk) == team:
 			continue
-		if (m as Node3D).global_position.distance_squared_to(up) < r2:
-			return true
+		for m in (_live_by_team[tk] as Array):
+			if not (m is Node3D):
+				continue
+			if (m as Node3D).global_position.distance_squared_to(up) < r2:
+				return true
 	return false
 
 
 func _broken_mates(u: Node) -> int:
 	var p0: Dictionary = _prof.get(u.get_instance_id(), {})
 	var team := int(p0.get("team", -2))
-	if team != 0 and team != 1:
+	if team < 0 or team > 2:
 		return 0
 	var up: Vector3 = (u as Node3D).global_position if u is Node3D else Vector3.ZERO
 	var r2 := 900.0
@@ -1091,15 +1104,18 @@ func _in_fight(u: Node) -> bool:
 		return false
 	var p0: Dictionary = _prof.get(u.get_instance_id(), {})
 	var tm := int(p0.get("team", -9))
-	if tm != 0 and tm != 1:
+	if tm < 0 or tm > 2:
 		return false
 	var up := (u as Node3D).global_position
 	var r2 := 6400.0
-	for m in (_live_by_team.get(1 - tm, []) as Array):
-		if not (m is Node3D):
+	for tk in _live_by_team.keys():
+		if int(tk) == tm:
 			continue
-		if (m as Node3D).global_position.distance_squared_to(up) < r2:
-			return true
+		for m in (_live_by_team[tk] as Array):
+			if not (m is Node3D):
+				continue
+			if (m as Node3D).global_position.distance_squared_to(up) < r2:
+				return true
 	return false
 
 
@@ -1217,7 +1233,7 @@ func _run_pairs(units: Array, vehicles: Array, out: Array) -> void:
 		return
 	_pair_at = _t + randf_range(26.0, 52.0)
 	var cand: Array = []
-	for tm in [0, 1]:
+	for tm in _live_by_team.keys():
 		var pool_u: Array = []
 		for u in (_live_by_team.get(tm, []) as Array):
 			if _can_talk(u):
@@ -1260,14 +1276,29 @@ func _run_pairs(units: Array, vehicles: Array, out: Array) -> void:
 			_play_pair("p_drone_1", dp, c0[0], c0[1], c0[2], c0[3], out)
 			return
 	var pairs_avail: Array = []
+	var map_pairs: Array = MAP_INTEL.pairs_for(_map(), _is_three_way())
+	var map_avail: Array = []
+	for mp in map_pairs:
+		var mpid := String((mp as Dictionary).get("id", ""))
+		if not bool(_pair_done.get(mpid, false)):
+			map_avail.append(mp)
 	for pair in DATA.PAIRS:
 		var pid := String(pair.get("id", ""))
 		if not bool(_pair_done.get(pid, false)):
 			pairs_avail.append(pair)
-	if pairs_avail.is_empty():
+	if map_avail.is_empty() and pairs_avail.is_empty():
 		return
+	map_avail.shuffle()
 	pairs_avail.shuffle()
-	for pair in pairs_avail:
+	# 战区专属双人对话优先（55% 排在最前面），让每张地图更快展现独特氛围
+	var ordered: Array = []
+	if not map_avail.is_empty() and randf() < 0.55:
+		ordered.append_array(map_avail)
+		ordered.append_array(pairs_avail)
+	else:
+		ordered.append_array(pairs_avail)
+		ordered.append_array(map_avail)
+	for pair in ordered:
 		var pid := String(pair.get("id", ""))
 		var need := String(pair.get("need", "SAME"))
 		var max_r := float(pair.get("r", 26.0))
@@ -1295,6 +1326,8 @@ func _run_pairs(units: Array, vehicles: Array, out: Array) -> void:
 
 
 func _pair_ok(pid: String, a: Node, b: Node, pa: Dictionary, pb: Dictionary, vehicles: Array) -> bool:
+	if (pid == "p_env_1" or pid == "p_home_5") and String(_map().get("biome", "winter")) != "winter":
+		return false
 	if pid.begins_with("p_win"):
 		return _over
 	if pid.begins_with("p_after"):
@@ -1487,6 +1520,17 @@ func _line_usable(lid: String, pool: String, mem: Array, tmem: Array, said_list:
 	return true
 
 
+func _map() -> Dictionary:
+	if _map_info.is_empty():
+		_map_info = MAP_INTEL.detect(_game)
+		_map_at = _t
+	return _map_info
+
+
+func map_info() -> Dictionary:
+	return _map()
+
+
 func _select_usable(pool: String, emo: String, p: Dictionary, u: Node, mem: Array, tmem: Array, said_list: Dictionary) -> Array:
 	# 隐藏内容池：无人机 / FPV（结构是纯字符串数组）
 	if pool == "DRONE_ALERT" or pool == "DRONE_TENSE":
@@ -1497,6 +1541,64 @@ func _select_usable(pool: String, emo: String, p: Dictionary, u: Node, mem: Arra
 		var dtxt := String(darr[_bag_pick("drone_" + dkey, darr.size())])
 		var dr := ["drone_" + dkey + "_" + str(abs(dtxt.hash())), dtxt, "", "ALL"]
 		return dr if _line_usable(String(dr[0]), pool, mem, tmem, said_list) else []
+	# 地图专属环境 / 气候隔离闲聊与构筑（杜绝沙漠喊雪、秋天喊冻土）
+	if pool == "ENV" or pool == "IDLE" or pool == "DIG":
+		var mi := _map()
+		var bio := String(mi.get("biome", "winter"))
+		if pool == "ENV":
+			var tenv: Array = MAP_INTEL.terrain_env_for(mi)
+			if not tenv.is_empty() and randf() < 0.50:
+				var trow: Array = tenv[_bag_pick("tenv_" + String(mi.get("id", "")), tenv.size())]
+				if _line_usable(String(trow[0]), pool, mem, tmem, said_list):
+					return trow
+			var benv: Array = MAP_INTEL.BIOME_ENV.get(bio, [])
+			if not benv.is_empty() and randf() < 0.72:
+				var brow: Array = benv[_bag_pick("benv_" + bio, benv.size())]
+				if _line_usable(String(brow[0]), pool, mem, tmem, said_list):
+					return brow
+		elif pool == "IDLE" and randf() < 0.32:
+			var bidl: Array = MAP_INTEL.BIOME_IDLE.get(bio, [])
+			if not bidl.is_empty():
+				var irow: Array = bidl[_bag_pick("bidl_" + bio, bidl.size())]
+				if _line_usable(String(irow[0]), pool, mem, tmem, said_list):
+					return irow
+		elif pool == "DIG" and randf() < 0.45:
+			var bdig: Array = MAP_INTEL.BIOME_DIG.get(bio, [])
+			if not bdig.is_empty():
+				var drow: Array = bdig[_bag_pick("bdig_" + bio, bdig.size())]
+				if _line_usable(String(drow[0]), pool, mem, tmem, said_list):
+					return drow
+	# 动态王牌呼号反应 / 三方混战 / 持久拉锯
+	if pool == "KILL" and u != null and randf() < 0.30:
+		var ace_nm := _ace_name(u, false)
+		if ace_nm != "":
+			var ak: Array = DATA.DYNAMIC_EXTRA.get("ACE_KILL", [])
+			if not ak.is_empty():
+				var atxt := String(ak[_bag_pick("dyn_ace_kill", ak.size())])
+				var alid := "dyn_ace_" + str(abs(atxt.hash()))
+				if _line_usable(alid, pool, mem, tmem, said_list):
+					return [alid, atxt, "", "ALL"]
+	if (pool == "SPOTTED" or pool == "GUARD" or pool == "IDLE") and _is_three_way() and randf() < 0.18:
+		var tw: Array = DATA.DYNAMIC_EXTRA.get("THREE_WAY", [])
+		if not tw.is_empty():
+			var twtxt := String(tw[_bag_pick("dyn_3way", tw.size())])
+			var twlid := "dyn_3way_" + str(abs(twtxt.hash()))
+			if _line_usable(twlid, pool, mem, tmem, said_list):
+				return [twlid, twtxt, "", "ALL"]
+	if (pool == "FATIGUE" or pool == "GUARD" or pool == "HOLD") and _t >= 360.0 and randf() < 0.22:
+		var pr: Array = DATA.DYNAMIC_EXTRA.get("PROTRACTED", [])
+		if not pr.is_empty():
+			var prtxt := String(pr[_bag_pick("dyn_protract", pr.size())])
+			var prlid := "dyn_prot_" + str(abs(prtxt.hash()))
+			if _line_usable(prlid, pool, mem, tmem, said_list):
+				return [prlid, prtxt, "", "ALL"]
+	# 地图专属战斗台词（桥头/议会/厂房/板楼/沙原/秋林/商场/战壕）
+	if pool == "SPOTTED" or pool == "SUP" or pool == "HOLD" or pool == "MARCH" or pool == "GUARD":
+		var tcb: Array = MAP_INTEL.terrain_combat_for(_map(), pool)
+		if not tcb.is_empty() and randf() < 0.38:
+			var cbrow: Array = tcb[_bag_pick("tcb_" + String(_map().get("id", "")) + "_" + pool, tcb.size())]
+			if _line_usable(String(cbrow[0]), pool, mem, tmem, said_list):
+				return cbrow
 	# 职位专属优先（30%）：若命中句已冷却/重复，继续往下回落到性格或常规池
 	if u != null and randf() < ROLE_RATE:
 		var rid := _role_id(u)
@@ -1633,12 +1735,13 @@ func _bag_pick(key: String, n: int) -> int:
 func _tpl_pick(pool: String) -> Array:
 	if pool == "IDLE":
 		var a: Array = DATA.IDLE_A
-		var b: Array = DATA.IDLE_B
+		var bio_t := String(_map().get("biome", "winter"))
+		var b: Array = MAP_INTEL.BIOME_IDLE_B.get(bio_t, DATA.IDLE_B)
 		var c: Array = DATA.IDLE_C
 		if a.is_empty() or b.is_empty() or c.is_empty():
 			return []
 		var mix := String(a[_bag_pick("mix_a", a.size())]) \
-			+ String(b[_bag_pick("mix_b", b.size())]) \
+			+ String(b[_bag_pick("mix_b_" + bio_t, b.size())]) \
 			+ String(c[_bag_pick("mix_c", c.size())])
 		return ["mix_" + str(abs(mix.hash())), mix, "", ""]
 	var tbl: Array = DATA.TEMPLATES.get(pool, [])
@@ -1665,12 +1768,114 @@ func _fill(u: Node, text: String) -> String:
 		out = out.replace("{target}", _enemy_word(u))
 	if out.contains("{point}"):
 		out = out.replace("{point}", _point_word(u))
+	if out.contains("{map}") or out.contains("{title}") or out.contains("{landmark}") or out.contains("{weather}"):
+		var mi := _map()
+		if out.contains("{map}"):
+			out = out.replace("{map}", String(mi.get("name", "战区")))
+		if out.contains("{title}"):
+			out = out.replace("{title}", String(mi.get("title", "前沿阵地")))
+		if out.contains("{landmark}"):
+			out = out.replace("{landmark}", MAP_INTEL.landmark_of(mi))
+		if out.contains("{weather}"):
+			out = out.replace("{weather}", MAP_INTEL.weather_word(mi))
+	if out.contains("{foe_side}"):
+		out = out.replace("{foe_side}", _foe_side_word(u))
+	if out.contains("{ace}"):
+		out = out.replace("{ace}", _ace_name(u, true))
 	if out.contains("{"):
 		if _ph_re == null:
 			_ph_re = RegEx.new()
 			_ph_re.compile("\\{[a-zA-Z0-9_]+\\}")
 		out = _ph_re.sub(out, "", true).replace("  ", " ").strip_edges()
 	return out
+
+
+func _is_three_way() -> bool:
+	var n_active := 0
+	for k in _live_by_team.keys():
+		if not (_live_by_team[k] as Array).is_empty():
+			n_active += 1
+	if n_active >= 3:
+		return true
+	if _game != null and is_instance_valid(_game):
+		var cfg: Variant = _game.get("cfg")
+		if cfg != null and is_instance_valid(cfg as Object):
+			var tv: Variant = (cfg as Object).get("teams")
+			if (tv is int or tv is float) and int(tv) >= 3:
+				return true
+	return false
+
+
+func _team_name_zh(tm: int) -> String:
+	match tm:
+		0:
+			return "蓝方"
+		1:
+			return "红方"
+		2:
+			return "叛军"
+		_:
+			return "敌军"
+
+
+func _foe_side_word(u: Node) -> String:
+	var ne := _near_enemy(u)
+	if ne != null and is_instance_valid(ne):
+		var etm := int(_f(ne, "team", -1.0))
+		if etm >= 0:
+			return _team_name_zh(etm)
+	var my_tm := int(_f(u, "team", -1.0))
+	if _is_three_way():
+		return "对面"
+	if my_tm == 0:
+		return "红方"
+	if my_tm == 1:
+		return "蓝方"
+	return "敌军"
+
+
+func _unit_nick_zh(u: Node) -> String:
+	if u == null or not is_instance_valid(u):
+		return ""
+	var rec: Variant = u.get("record")
+	if rec == null or not is_instance_valid(rec as Object):
+		return ""
+	var raw := String((rec as Object).get("nick")).strip_edges()
+	if raw == "":
+		return ""
+	var hud: Variant = _game.get_meta("spec_hud") if (_game != null and is_instance_valid(_game) and _game.has_meta("spec_hud")) else null
+	if hud != null and is_instance_valid(hud as Object):
+		var v_ui: Variant = (hud as Object).get("_veterans")
+		if v_ui != null and is_instance_valid(v_ui as Object):
+			var vm: Variant = (v_ui as Object).get("mgr")
+			if vm != null and is_instance_valid(vm as Object) and (vm as Object).has_method("nick_zh"):
+				return String((vm as Object).call("nick_zh", raw))
+	return raw
+
+
+func _ace_name(u: Node, allow_fallback: bool = true) -> String:
+	var self_n := _unit_nick_zh(u)
+	if self_n != "":
+		return self_n
+	if u != null and is_instance_valid(u) and (u is Node3D):
+		var up := (u as Node3D).global_position
+		var my_tm := int(_f(u, "team", -9.0))
+		var mates: Array = _live_by_team.get(my_tm, [])
+		var best_n := ""
+		var best_d2 := 2025.0
+		for m in mates:
+			if m == u or not is_instance_valid(m) or not (m is Node3D):
+				continue
+			var mn := _unit_nick_zh(m as Node)
+			if mn == "":
+				continue
+			var d2 := (m as Node3D).global_position.distance_squared_to(up)
+			if d2 < best_d2:
+				best_d2 = d2
+				best_n = mn
+		if best_n != "":
+			return best_n
+	return "老兵" if allow_fallback else ""
 
 
 func _live_units() -> Array:
@@ -1712,8 +1917,12 @@ func _near_enemy(u: Node) -> Node:
 	var tm := int(p0.get("team", -9))
 	if tm < 0:
 		tm = int(_f(u, "team", -9.0))
-	var opp := 1 - tm
-	var pool_opp: Array = _live_by_team.get(opp, _live_units()) if (opp == 0 or opp == 1) else _live_units()
+	var pool_opp: Array = []
+	for tk in _live_by_team.keys():
+		if int(tk) != tm:
+			pool_opp.append_array(_live_by_team[tk] as Array)
+	if pool_opp.is_empty():
+		pool_opp = _live_units()
 	var up := (u as Node3D).global_position
 	var best: Node = null
 	var bd := INF
@@ -1783,7 +1992,20 @@ func _team_centre(team: int) -> Vector3:
 func _advance_dir(team: int) -> Vector3:
 	# 我方中心指向敌方中心：进攻方与防守方都能得到正确的"前"
 	var me := _team_centre(team)
-	var them := _team_centre(1 - team)
+	var them := Vector3.ZERO
+	var best_d2 := INF
+	for tk in _live_by_team.keys():
+		if int(tk) == team:
+			continue
+		var tc := _team_centre(int(tk))
+		if tc == Vector3.ZERO:
+			continue
+		var d2 := tc.distance_squared_to(me)
+		if d2 < best_d2:
+			best_d2 = d2
+			them = tc
+	if them == Vector3.ZERO:
+		return Vector3(1.0, 0.0, 0.0)
 	var d := them - me
 	d.y = 0.0
 	if d.length() < 1.0:
@@ -1826,7 +2048,12 @@ func _posts() -> Array:
 		return _posts_c
 	_posts_at = _t
 	_posts_c.clear()
-	if _game != null and is_instance_valid(_game):
+	if not is_instance_valid(_game):
+		return _posts_c
+	var hud: Variant = _game.get_meta("spec_hud") if _game.has_meta("spec_hud") else null
+	if is_instance_valid(hud) and hud.has_method("indexed_nodes"):
+		_posts_c.append_array(hud.call("indexed_nodes", _game, "capture_post.gd", 256))
+	else:
 		_collect_posts(_game, _posts_c)
 	return _posts_c
 

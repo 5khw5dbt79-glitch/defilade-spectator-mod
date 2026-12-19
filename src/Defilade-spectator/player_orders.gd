@@ -188,12 +188,13 @@ func _pick_platoons(team: int, target: Vector3, otype: String, manual_pis: Array
 		var tac := int(_ch.call("platoon_tactical_state", team, pi))
 		var pos := _platoon_pos(team, pi)
 		var d := pos.distance_to(target) if (pos != Vector3.ZERO and target != Vector3.ZERO) else 999.0
+		var main_effort := bool(_ch.call("is_main_effort",team,pi)) if _ch.has_method("is_main_effort") else pi == main_pi
 		var tier := 2
 		if ph == "IDLE" and not is_platoon_locked(team, pi):
 			tier = 0
-		elif pi != main_pi and (ph == "HOLD" or tac == 5) and not is_platoon_locked(team, pi):
+		elif not main_effort and (ph == "HOLD" or tac == 5) and not is_platoon_locked(team, pi):
 			tier = 1
-		elif pi == main_pi:
+		elif main_effort:
 			tier = 3
 		if otype == "reinforce" and tier >= 2:
 			continue
@@ -292,7 +293,9 @@ func create_order(team: int, otype: String, target: Vector3, manual_pis: Array =
 	ord["status"] = "active"
 	ord["status_msg"] = "%s 执行中" % "+".join(pl_tags)
 
-	var tm_s := "蓝方" if team == 0 else "红方"
+	var tm_s := "蓝方" if team == 0 else ("红方" if team == 1 else "叛军")
+	if _ch.has_method("_team_label"):
+		tm_s = String(_ch.call("_team_label", team))
 	_ch.call("_push_radio", team, "+".join(pl_tags),
 		"收到「%s %s」，立刻转进执行" % [ord["type_lbl"], pt_nm],
 		"atk" if otype != "defend" else "ok")
