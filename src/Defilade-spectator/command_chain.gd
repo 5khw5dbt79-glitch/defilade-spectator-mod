@@ -1761,8 +1761,9 @@ func _foe_pos(team: int) -> PackedVector3Array:
 func _nearest_enemy(team: int, from: Vector3) -> Vector3:
 	var best2 := AUTO_REACH * AUTO_REACH
 	var out := Vector3.ZERO
-	for pos in _foe_pos(team):
-		var d2 := pos.distance_squared_to(from)
+	for pos_v in _foe_pos(team):
+		var pos: Vector3 = pos_v
+		var d2: float = pos.distance_squared_to(from)
 		if d2 < best2:
 			best2 = d2
 			out = pos
@@ -2062,20 +2063,45 @@ func _gun_reach(v: Node) -> float:
 	return cap
 
 
-## 能否无参调用：方法存在，且所有参数都有默认值
-## 注意不要写成"参数个数为 0"——原版 is_tank/is_ifv/weapon_range 都可能带默认参数，
-## 按 0 参数判会把整场所有载具都误判成"没有火力"（实测导致 armour 恒为 0）
+## 脚本/类级方法签名缓存：每个脚本全对局只做一次 get_method_list()，彻底消除装甲火力检测时的 60~160ms 单帧卡顿尖峰
+var _method_sig_cache: Dictionary = {}   # sid -> { mname: [total_args, required_args] }
+
+
+func _method_sigs_of(o: Object) -> Dictionary:
+	if o == null or not is_instance_valid(o):
+		return {}
+	var sc: Variant = o.get_script()
+	var sid := str((sc as Object).get_instance_id()) if (sc is Object and is_instance_valid(sc as Object)) else o.get_class()
+	if _method_sig_cache.has(sid):
+		return _method_sig_cache[sid] as Dictionary
+	var table: Dictionary = {}
+	for m in o.get_method_list():
+		if typeof(m) != TYPE_DICTIONARY:
+			continue
+		var d := m as Dictionary
+		var nm := String(d.get("name", ""))
+		if nm == "" or table.has(nm):
+			continue
+		var args_v: Variant = d.get("args", [])
+		var defs_v: Variant = d.get("default_args", [])
+		var argc := (args_v as Array).size() if args_v is Array else 0
+		var defc := (defs_v as Array).size() if defs_v is Array else 0
+		table[nm] = [argc, maxi(argc - defc, 0)]
+	_method_sig_cache[sid] = table
+	return table
+
+
+## 能否无参调用：方法存在，且所有参数都有默认值（走 _method_sig_cache O(1) 查询）
 func _can_call0(o: Object, mname: String) -> bool:
 	if o == null or not is_instance_valid(o):
 		return false
 	if not o.has_method(mname):
 		return false
-	for m in o.get_method_list():
-		if String(m.get("name", "")) == mname:
-			var args: Array = m.get("args", [])
-			var defs: Array = m.get("default_args", [])
-			return args.size() == defs.size()
-	return false
+	var sigs := _method_sigs_of(o)
+	if not sigs.has(mname):
+		return false
+	var pair: Array = sigs[mname]
+	return int(pair[1]) <= 0
 
 
 ## 带默认值的数值读取（载具的 _cook_left 之类字段可能压根不存在）
@@ -2086,26 +2112,73 @@ func _num_f(o: Variant, key: String, dflt: float) -> float:
 	return float(r)
 
 
-## 让载具对点开火：按方法真实参数个数调用，避免 static 报错
-func _hull_engage(v: Node, at: Vector3) -> bool:
-	for mname in ["attack_point", "attack"]:
-		var arity := _arity_of(v, mname)
-		if arity < 0:
+## 查找指定坐标附近最适合装甲直瞄的敌方实体（优先敌载具，其次敌士兵）
+func _nearest_enemy_target(team: int, at: Vector3, max_r: float = 48.0) -> Object:
+	var g := _game()
+	if g == null:
+		return null
+	var best_obj: Object = null
+	var best_d2 := max_r * max_r
+	for v in _veh_list():
+		if not is_instance_valid(v) or not (v is Node3D):
 			continue
-		if arity <= 1:
-			v.call(mname, at)
-			return true
-		if arity == 2:
-			v.call(mname, at, false)
-			return true
+		var vt := int(_num_of(v, "team"))
+		if vt < 0 or vt == team:
+			continue
+		if bool(_get(v, "dead")) or bool(_get(v, "dressing")) or float(_num_f(v, "hp", 1.0)) <= 0.0:
+			continue
+		var d2 := (v as Node3D).global_position.distance_squared_to(at)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_obj = v
+	if best_obj != null:
+		return best_obj
+	var arr: Variant = g.get("soldiers")
+	if arr is Array:
+		for u in (arr as Array):
+			if not is_instance_valid(u) or not (u is Node3D):
+				continue
+			var ut := int(_num_of(u, "team"))
+			if ut < 0 or ut == team:
+				continue
+			if bool(_get(u, "dead")) or bool(_get(u, "retired")) or bool(_get(u, "surrendered")) or bool(_get(u, "cuffed")):
+				continue
+			var d2s := (u as Node3D).global_position.distance_squared_to(at)
+			if d2s < best_d2:
+				best_d2 = d2s
+				best_obj = u
+	return best_obj
+
+
+## 让载具对点/目标开火：对齐正式版 vehicle.gd（attack(who) 接实体目标，launcher.fire_mission(at, rad) 接坐标；不再误调 0 参 getter attack_point）
+func _hull_engage(v: Node, at: Vector3) -> bool:
+	if not is_instance_valid(v):
+		return false
+	var ln: Variant = _get(v, "launcher")
+	if ln != null and is_instance_valid(ln as Object) and (ln as Object).has_method("fire_mission"):
+		var lo := ln as Object
+		if not (lo.has_method("refusal") and String(lo.call("refusal", at)) != ""):
+			var rad := float(lo.call("min_sheaf")) if lo.has_method("min_sheaf") else 18.0
+			if bool(lo.call("fire_mission", at, rad)):
+				return true
+	if v.has_method("attack") and _arity_of(v, "attack") >= 1:
+		var tm := int(_num_of(v, "team"))
+		var target_obj := _nearest_enemy_target(tm, at, 55.0)
+		if target_obj != null and is_instance_valid(target_obj):
+			if not v.has_method("can_attack") or _arity_of(v, "can_attack") != 1 or bool(v.call("can_attack", target_obj)):
+				var ok_v: Variant = v.call("attack", target_obj)
+				return true if ok_v == null else bool(ok_v)
 	return false
 
 
-func _arity_of(o: Node, mname: String) -> int:
-	for m in o.get_method_list():
-		if String(m.get("name", "")) == mname:
-			return (m.get("args", []) as Array).size()
-	return -1
+func _arity_of(o: Object, mname: String) -> int:
+	if o == null or not is_instance_valid(o) or not o.has_method(mname):
+		return -1
+	var sigs := _method_sigs_of(o)
+	if not sigs.has(mname):
+		return -1
+	var pair: Array = sigs[mname]
+	return int(pair[0])
 
 
 ## 离 at 最近的友军班位置（误伤间距判定用；没有班就退回载具/连部）
@@ -2862,7 +2935,7 @@ func _tick_platoons(delta: float) -> void:
 					p["hold_timer"] = 20.0
 					continue
 				var has_dig := fm_h != null and bool(fm_h.call("has_squad_digging_platoon", p))
-				var open_w := fm_h.call("nearest_open_work", tm_h, h_center, 28.0) if (fm_h != null and h_center != Vector3.ZERO) else Vector3.INF
+				var open_w: Variant = fm_h.call("nearest_open_work", tm_h, h_center, 28.0) if (fm_h != null and h_center != Vector3.ZERO) else Vector3.INF
 				if not _is_behind(tm_h) and h_center != Vector3.ZERO \
 						and not _enemy_within(tm_h, h_center, 25.0) \
 						and not bool(p.get("fort_ext_done", false)) \
@@ -5079,11 +5152,7 @@ func _veh_space(v: Node) -> int:
 func _veh_order(v: Node, dst: Vector3) -> bool:
 	if not v.has_method("order_to"):
 		return false
-	var arity := 0
-	for m in v.get_method_list():
-		if String(m.get("name", "")) == "order_to":
-			arity = (m.get("args", []) as Array).size()
-			break
+	var arity := _arity_of(v, "order_to")
 	if arity >= 2:
 		v.call("order_to", dst, false)
 		return true
@@ -5413,7 +5482,7 @@ func _push_radio(team: int, who: String, msg: String, kind: String = "info") -> 
 func drain_radio_feed() -> Array:
 	if _radio_buf.is_empty():
 		return []
-	var out := _radio_buf.duplicate(true)
+	var out: Array = _radio_buf.duplicate(true)
 	_radio_buf.clear()
 	return out
 
@@ -5619,7 +5688,7 @@ func _scene_nodes(scope: Node, script_name: String, cap: int) -> Array:
 	var queue: Array[Node] = [scope]
 	var cursor := 0
 	while cursor < queue.size() and out.size() < cap:
-		var cur := queue[cursor]
+		var cur: Node = queue[cursor]
 		cursor += 1
 		if not _attached(cur):
 			continue

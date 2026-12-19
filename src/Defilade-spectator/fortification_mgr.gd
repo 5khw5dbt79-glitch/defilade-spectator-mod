@@ -444,7 +444,7 @@ func _stake_fire_trench(team: int, mid2: Vector2, y_ref: float, f2: Vector2, len
 	if sid <= 0:
 		_last_stake_why = "plan_sid:%d" % sid
 		return {}
-	var center2 := best[best.size() / 2]
+	var center2: Vector2 = best[best.size() / 2]
 	return {
 		"sid": sid,
 		"len": best_len,

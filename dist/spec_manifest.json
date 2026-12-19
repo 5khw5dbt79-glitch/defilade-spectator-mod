@@ -1,28 +1,26 @@
 {
     "mod_name":  "Defilade 正式版观战指挥整合包",
     "author":  "RyanGevin",
-    "version":  "v4.0.0",
-    "build_stamp":  "2026-12-19 23:27",
-    "released_at":  "2026-12-19T23:27:41+08:00",
+    "version":  "v4.0.1",
+    "build_stamp":  "2026-12-19 23:51",
+    "released_at":  "2026-12-19T23:51:52+08:00",
     "game_version":  "v0.1.250",
     "changelog":  [
-                      "正式版 v0.1.250 根目录一键覆盖安装（同 Demo 体验）：自动备份 Defilade.pck -\u003e Defilade.original.pck，装完直接从 Steam 启动即默认挂载 Mod（不改启动项、不改写 .pck 内容），一键卸载无损还原原版",
-                      "全面支持三方阵营（蓝方/红方/叛军）：全模块清理双方硬编码，顶栏/左栏/任务单/指挥电台/小地图/3D描边/指挥链/对话系统三阵营完整适配",
-                      "独立老兵服役档案 \u0026 督战系统（Alt+J）：自带独立图层与可拖动 4 页档案窗（王牌名册/现役老兵/阵亡纪念墙/战斗日志）、实时战术击杀播报（Alt+K）、迷雾安全 3D 原版军衔徽章、单机督战与经验加速，可脱离观战 HUD 单独运行",
-                      "优化版独立赛后战报（hud_aar_summary.gd）：战区称号横幅、全场 MVP 勋章（含车组与阵亡追授）、2/3 阵营全量精锐 TOP 6、王牌与阵亡纪念碑，自动归档至 asset_dump/battle_reports.txt 并支持随时回看",
-                      "19 张正式版地图专属战区称号与动态对话升级（map_intel.gd）：新增 9 大战区 315 个地区专属王牌呼号、气候隔离杜绝跨气候穿帮、6 项实时动态占位符（地标/天气/交火阵营/王牌呼号）、11 组战区双人对话与 AI 指挥链地图化反应",
-                      "原版风格 HUD 视觉重塑与独立性能监控（perf_monitor.gd）：对齐原版暖烟熏玻璃与 RankInsignia/OfficerInsignia 军衔绘制、T0-T3 动态降频、卡顿现场记录器与动态编制演进（adaptive_formation.gd）"
+                      "【热修】修复 veteran_mgr.gd:311 地区王牌池 s_idx 静态类型推断编译报错，恢复独立老兵档案与 3D 军衔星标完整加载，并顺带加固全项目 7 处可疑 := 推断",
+                      "【性能大幅优化】彻底消除 command_chain.gd 中 _can_call0/_arity_of/_veh_order 反复全量反射 get_method_list() 导致的 60~160ms 单帧卡顿尖峰（改为脚本级 O(1) 缓存），并修正载具装甲直瞄接口对齐正式版 vehicle.gd（attack(who) / launcher.fire_mission）",
+                      "正式版 v0.1.250 根目录一键覆盖安装：自动备份 Defilade.pck -\u003e Defilade.original.pck，装完直接从 Steam 启动即默认挂载 Mod，一键卸载无损还原原版",
+                      "完整支持三方阵营（蓝方/红方/叛军）、独立老兵服役档案 \u0026 督战（Alt+J / Alt+K）、优化版独立赛后战报、19 张正式版地图战区称号与 315 个地区王牌呼号及动态对话系统"
                   ],
     "packages":  {
                      "spectator_bundle":  {
-                                              "filename":  "Defilade-Spectator-ModPack-v4.0.0.zip",
-                                              "size":  547012,
-                                              "sha256":  "EF49D997925ABD878BA415B9B58CB80CEFC44C8B8DB6618AE55D8DBF7D0DE78A"
+                                              "filename":  "Defilade-Spectator-ModPack-v4.0.1.zip",
+                                              "size":  547812,
+                                              "sha256":  "0EA9B0273AB0064D8C96F13B692FC5E33DC7401F8249023F8E5DA434E41B2C8F"
                                           },
                      "veterans_standalone":  {
-                                                 "filename":  "Defilade-Veterans-Standalone-v4.0.0.zip",
-                                                 "size":  237564,
-                                                 "sha256":  "EF797B87760316E09F832E94A76BC95D6280B9E08DE4499CB322DA05C1AEEA5D"
+                                                 "filename":  "Defilade-Veterans-Standalone-v4.0.1.zip",
+                                                 "size":  237586,
+                                                 "sha256":  "2611613B27F3D6CEE747C79376665E11469F070E79AFBB194A9F431E0A9E2CA3"
                                              }
                  }
 }

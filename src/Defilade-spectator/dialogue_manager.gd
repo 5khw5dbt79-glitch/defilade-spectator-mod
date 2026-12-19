@@ -619,7 +619,7 @@ func _on_sig_cover_entry(_point: Variant, who: Variant) -> void:
 func _drain_signal_queue(out: Array) -> void:
 	if _sig_queue.is_empty():
 		return
-	var items := _sig_queue.duplicate()
+	var items: Array = _sig_queue.duplicate()
 	_sig_queue.clear()
 	for ev in items:
 		var evd: Dictionary = ev

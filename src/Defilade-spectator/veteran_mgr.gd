@@ -305,10 +305,11 @@ func pick_ace_title(unit_id: Variant, role: String, raw_faction: Variant, used_n
 	var prefer_region := (not reg_pool.is_empty()) and (uid_i % 10 < 7)
 	var first_pool: Array = reg_pool if prefer_region else fac_pool
 	var second_pool: Array = fac_pool if prefer_region else reg_pool
-	for cur_pool in [first_pool, second_pool]:
+	for cur_pool_v in [first_pool, second_pool]:
+		var cur_pool: Array = cur_pool_v
 		if cur_pool.is_empty():
 			continue
-		var s_idx := uid_i % cur_pool.size()
+		var s_idx: int = uid_i % cur_pool.size()
 		for offset in range(cur_pool.size()):
 			var candidate := String(cur_pool[(s_idx + offset) % cur_pool.size()])
 			if not used_names.has(candidate.to_upper()):
@@ -399,7 +400,7 @@ func consume() -> void:
 			discipline.tagged.erase(int(e[6]))
 			pending.erase(int(e[6]))
 		var r: Variant = records.get(id) if k!=2 else null
-		var known := game.get("fog")==null or (allowed(id,team) if k!=2 else team==home)
+		var known: bool = game.get("fog")==null or (allowed(id,team) if k!=2 else team==home)
 		var by := -1
 		var side := team
 		var dist := 0
@@ -566,7 +567,7 @@ func match_stats() -> Dictionary:
 		var d := int(rv.downs)
 		var h := int(rv.hulls)
 		var rev := int(rv.revives)
-		var alive := roster.has(int(rv.id))
+		var alive: bool = roster.has(int(rv.id))
 		out["downs"] = int(out["downs"]) + d
 		out["hulls"] = int(out["hulls"]) + h
 		out["revives"] = int(out["revives"]) + rev
