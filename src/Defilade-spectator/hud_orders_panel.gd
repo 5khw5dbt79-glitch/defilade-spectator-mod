@@ -269,11 +269,15 @@ func _toggle_spectate_lock() -> void:
 	if not (mgr is Object and is_instance_valid(mgr as Object)):
 		return
 	var ai := _auth_info()
-	if String(ai.get("mode", "")) == "client":
-		_set_flash("联机客机仅支持只读观战，无修改部队命令权限", true)
+	var m := String(ai.get("mode", ""))
+	if m == "client" or m == "replay":
+		_set_flash("%s仅支持只读观战，无修改部队命令权限" % ("回放模式" if m == "replay" else "联机客机"), true)
 		return
 	var cur := bool((mgr as Object).get("spectate_lock"))
-	(mgr as Object).set("spectate_lock", not cur)
+	if (mgr as Object).has_method("set_spectate_lock"):
+		(mgr as Object).call("set_spectate_lock", not cur)
+	else:
+		(mgr as Object).set("spectate_lock", not cur)
 	if not cur:
 		_pick_type = ""
 		close_radial()
@@ -374,6 +378,18 @@ func _issue_push_now() -> void:
 	_submit_order("push", wpos, pt_lbl)
 
 
+func _is_team_human() -> bool:
+	return _last_ch != null and is_instance_valid(_last_ch as Object) \
+		and (_last_ch as Object).has_method("team_has_player_squads") \
+		and bool((_last_ch as Object).call("team_has_player_squads", _team))
+
+
+func _is_team_delegated() -> bool:
+	return _last_ch != null and is_instance_valid(_last_ch as Object) \
+		and (_last_ch as Object).has_method("is_team_delegated") \
+		and bool((_last_ch as Object).call("is_team_delegated", _team))
+
+
 func _release_team_orders() -> void:
 	var mgr: Variant = _orders_mgr()
 	if not (mgr is Object and is_instance_valid(mgr as Object)):
@@ -384,7 +400,16 @@ func _release_team_orders() -> void:
 	_pick_type = ""
 	(mgr as Object).call("release_all", _team)
 	_manual_pis.clear()
-	_set_flash("%s 已全部交回连长自主指挥" % _team_label(_team), false)
+	if _is_team_human() and _last_ch != null and is_instance_valid(_last_ch as Object) and (_last_ch as Object).has_method("delegate_team_to_ai"):
+		var next_on := not _is_team_delegated()
+		(_last_ch as Object).call("delegate_team_to_ai", _team, next_on)
+		if next_on:
+			_set_flash("已将 %s 交由 AI 指挥链托管执行" % _team_label(_team), false)
+		else:
+			_set_flash("%s 已收回玩家手动控制权" % _team_label(_team), false)
+	else:
+		_set_flash("%s 已全部交回连长自主指挥" % _team_label(_team), false)
+	_refresh_controls()
 
 
 func _submit_order(otype: String, world_pos: Vector3, pt_label: String = "") -> bool:
@@ -396,6 +421,10 @@ func _submit_order(otype: String, world_pos: Vector3, pt_label: String = "") -> 
 	if res_v is Dictionary:
 		var res := res_v as Dictionary
 		if bool(res.get("ok", false)):
+			if bool(res.get("queued", false)):
+				_set_flash("已发送「%s」指令至战局核心…" % String(res.get("type_lbl", otype)), false)
+				_prev_sig = ""
+				return true
 			var pis: Array = res.get("pis", res.get("assigned_platoons", []))
 			var p_str := _fmt_pis(pis)
 			_set_flash("已下达 #%d %s (%s)" % [int(res.get("id", 0)), String(res.get("type_lbl", otype)), p_str], false)
@@ -501,8 +530,11 @@ func _on_reinforce_order(oid: int) -> void:
 	if res_v is Dictionary:
 		var res := res_v as Dictionary
 		if bool(res.get("ok", false)):
-			var rpis: Array = res.get("pis", [])
-			_set_flash("#%d 已增派 %s 驰援" % [oid, _fmt_pis(rpis)], false)
+			if bool(res.get("queued", false)):
+				_set_flash("已向战局核心请求增援 #%d…" % oid, false)
+			else:
+				var rpis: Array = res.get("pis", [])
+				_set_flash("#%d 已增派 %s 驰援" % [oid, _fmt_pis(rpis)], false)
 		else:
 			_set_flash(String(res.get("why", "暂无可用增援排")), true)
 	_prev_sig = ""
@@ -540,7 +572,7 @@ func _refresh_controls() -> void:
 	if _auth_btn != null:
 		_auth_btn.text = String(ai.get("label", "单机"))
 		var acol := Color(0.95, 0.72, 0.28, 1.0) if not can else Color(-1, 0, 0, 0)
-		_hud.call("_style_chip_btn", _auth_btn, mode == "spectate" or mode == "client", acol)
+		_hud.call("_style_chip_btn", _auth_btn, mode == "spectate" or mode == "client" or mode == "replay", acol)
 	if _team >= _team_count():
 		_team = 0
 	if _team_btn != null:
@@ -596,6 +628,15 @@ func _refresh_controls() -> void:
 		_act_psh_btn.disabled = not can
 	if _act_rel_btn != null:
 		_act_rel_btn.disabled = not can
+		var deleg := _is_team_delegated()
+		if _is_team_human() and deleg:
+			_act_rel_btn.text = "收回控制权（AI托管中）"
+			_act_rel_btn.tooltip_text = "点击收回该阵营的手动控制权"
+			_hud.call("_style_chip_btn", _act_rel_btn, true, Color(0.40, 0.84, 0.56, 1.0))
+		else:
+			_act_rel_btn.text = "全托管（交回AI）"
+			_act_rel_btn.tooltip_text = "取消该方任务单，并将玩家方/全连交由 AI 指挥链托管"
+			_hud.call("_style_chip_btn", _act_rel_btn, false, Color(-1, 0, 0, 0))
 
 	if _hint_lbl != null:
 		if not can:

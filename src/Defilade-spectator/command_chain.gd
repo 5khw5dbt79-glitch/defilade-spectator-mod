@@ -766,6 +766,11 @@ var _fort_mgr_ref: RefCounted = null
 var _orders_mgr_ref: RefCounted = null
 var _fe_tick_at := -99.0
 var _radio_buf: Array = []
+var _ai_delegated_teams := {}    # team -> true（玩家主动点击“全托管（交回AI）”后置位，不改原版 sq.player）
+var _ipc_cmd_seen := 0
+var _ipc_poll_at := -99.0
+var _ipc_pub_at := -99.0
+var _split_snap_summary := {}    # team -> Array (SoloSplit 窗口端显示同步自无头子进程的排状态)
 
 var _diag := {
 	"cmd_issued": 0, "cmd_committed": 0,
@@ -945,6 +950,19 @@ func _process(delta: float) -> void:
 		refresh_chain()
 		_s_ref = Time.get_ticks_usec() - _pt_ref
 		_prof_end("refresh", _pt_ref)
+	# SoloSplit 渲染窗口 / 回放 / 真实联机客机：绝不改写傀儡兵力或 TrenchNet._stroke_next！
+	if is_sim_readonly():
+		if is_split_window() and t >= _ipc_poll_at:
+			_ipc_poll_at = t + 0.35
+			_poll_split_state()
+		var _dt_ro := float(Time.get_ticks_usec() - _pt0)
+		_last_proc_us = _dt_ro
+		_proc_us += _dt_ro
+		_proc_n += 1
+		return
+	if is_split_child() and t >= _ipc_poll_at:
+		_ipc_poll_at = t + 0.25
+		_poll_split_commands()
 	_probe_ai_player()
 	var _pt_dmp := Time.get_ticks_usec()
 	_dump_state()
@@ -989,6 +1007,9 @@ func _process(delta: float) -> void:
 		_tick_watchdog()
 		_s_wd = Time.get_ticks_usec() - _pt_wd
 		_prof_end("watchdog", _pt_wd)
+	if is_split_child() and t >= _ipc_pub_at:
+		_ipc_pub_at = t + 0.40
+		_publish_split_state()
 	if t >= _log_flush_at:
 		var _pt_fl := Time.get_ticks_usec()
 		_flush_log()
@@ -1468,7 +1489,7 @@ func _local_plans(team: int, preferred: int, pls: Dictionary) -> Array:
 				continue
 			var ai := false
 			for sq in pls[pi].squads:
-				if is_instance_valid(sq) and not bool(sq.get("player")):
+				if is_instance_valid(sq) and not _is_sq_player_locked(sq as Node):
 					ai = true
 					members.append(sq)
 			if not ai:
@@ -1533,7 +1554,7 @@ func _auto_plan() -> void:
 			if float(_manual.get("%d_%d" % [team,idx],0.0)) > t or _is_field_ordered(team,idx):
 				continue
 			for sq in pls[idx].squads:
-				if is_instance_valid(sq) and not bool(sq.get("player")):
+				if is_instance_valid(sq) and not _is_sq_player_locked(sq as Node):
 					candidates[idx] = true
 					break
 			if not candidates.has(idx):
@@ -1635,7 +1656,7 @@ func _auto_plan() -> void:
 			# 全员均为玩家直操且未下任务单的排：完全交给原版玩家微操，不做 AI 规划与医护抽离
 			var has_ai_sq := false
 			for sq_chk in bucket:
-				if is_instance_valid(sq_chk) and _has_live(sq_chk) and not bool((sq_chk as Node).get("player")):
+				if is_instance_valid(sq_chk) and _has_live(sq_chk) and not _is_sq_player_locked(sq_chk as Node):
 					has_ai_sq = true
 					break
 			if not has_ai_sq:
@@ -2556,7 +2577,7 @@ func assign(squads: Array, target: Vector3, allow_player: bool = false) -> Dicti
 	for sq in squads:
 		if not is_instance_valid(sq) or not _has_live(sq):
 			continue
-		if not allow_player and bool(sq.get("player")):
+		if not allow_player and _is_sq_player_locked(sq as Node):
 			continue
 		if int(sq.get("cmd")) == CMD_WITHDRAW:
 			continue
@@ -3722,7 +3743,7 @@ func _sync_hijacked_squads() -> void:
 				continue
 			var sn := sq_v as Node
 			# 原版 RtsCommander 不会劫持 sq.player==true 的玩家班，任何指令变更均为玩家手操，严禁回拉覆盖
-			if bool(sn.get("player")) or _is_med_resting(sn):
+			if _is_sq_player_locked(sn) or _is_med_resting(sn):
 				continue
 			if fm != null and bool(fm.call("is_digging_protected", p, sn)):
 				continue
@@ -3790,7 +3811,7 @@ func _commit_squad_command(order: Dictionary) -> bool:
 			var ass_cur: Variant = p.get("roles", {}).get(Role.ASSAULT)
 			if ass_cur != sn and _rc_job_age(rc_job) < 20.0:
 				return false
-	if bool(sn.get("player")) and prio > PRIO_PLAYER and not _is_field_ordered(team, pi):
+	if _is_sq_player_locked(sn) and prio > PRIO_PLAYER and not _is_field_ordered(team, pi):
 		_diag["drop_player_lock"] += 1
 		return false
 
@@ -4574,7 +4595,7 @@ func _try_send_med_rest(team: int, pi: int, sq: Node) -> bool:
 	var sc := _node_pos(sq)
 	if sc == Vector3.ZERO:
 		return false
-	if bool(sq.get("player")) or _is_med_resting(sq):
+	if _is_sq_player_locked(sq) or _is_med_resting(sq):
 		return false
 	if bool(_ls_on.get(team, false)):
 		return false                      # 背水一战：没得歇
@@ -5351,7 +5372,7 @@ func _enforce_last_stand(team: int, centre: Vector3) -> void:
 		for sq in platoon_squads(team, pi_i):
 			if not is_instance_valid(sq) or not _has_live(sq):
 				continue
-			if bool(sq.get("player")):
+			if _is_sq_player_locked(sq as Node):
 				continue
 			var pos := _node_pos(sq as Node)
 			if pos == Vector3.ZERO:
@@ -5495,7 +5516,221 @@ func fort_status_at(team: int, center: Vector3) -> Dictionary:
 	return res as Dictionary if res is Dictionary else {"total": 0, "done": 0, "open": 0, "house": false, "feat": 0}
 
 
+func _is_sq_player_locked(sq: Node) -> bool:
+	if not is_instance_valid(sq) or not bool(sq.get("player")):
+		return false
+	var tm := int(sq.get("team"))
+	return not bool(_ai_delegated_teams.get(tm, false))
+
+
+func is_team_delegated(team: int) -> bool:
+	return bool(_ai_delegated_teams.get(team, false))
+
+
+func team_has_player_squads(team: int) -> bool:
+	var g := _game()
+	if g == null:
+		return false
+	var pt_v: Variant = g.get("player_team")
+	if pt_v != null and int(pt_v) == team:
+		return true
+	var sqs_v: Variant = g.get("squads")
+	if sqs_v is Array:
+		for sq in (sqs_v as Array):
+			if is_instance_valid(sq) and int((sq as Node).get("team")) == team and bool((sq as Node).get("player")):
+				return true
+	return false
+
+
+func delegate_team_to_ai(team: int, on: bool) -> void:
+	if is_split_window():
+		_ai_delegated_teams[team] = on
+		var om_w := orders_mgr()
+		if om_w != null and om_w.has_method("queue_split_cmd"):
+			om_w.call("queue_split_cmd", {"op": "delegate_team", "team": team, "on": on})
+		return
+	_ai_delegated_teams[team] = on
+	var om := orders_mgr()
+	if om != null and on:
+		om.call("release_all", team)
+	var tm_lbl := _team_label(team) if has_method("_team_label") else ("蓝方" if team == 0 else ("红方" if team == 1 else "叛军"))
+	if on:
+		_push_radio(team, _head_title(team), "%s 已交由 AI 指挥链托管，立即执行自主作战" % tm_lbl, "ok")
+		_auto_at = minf(_auto_at, t + 0.2)
+		_log_raw("DELEGATE team=%d ON (交回AI指挥链托管)" % team)
+	else:
+		for pi_v in platoon_ids(team):
+			release_player_platoon(team, int(pi_v))
+		_push_radio(team, _head_title(team), "%s 已收回玩家手动控制权" % tm_lbl, "info")
+		_log_raw("DELEGATE team=%d OFF (收回手动控制)" % team)
+
+
+func is_split_window() -> bool:
+	var om := orders_mgr()
+	return om != null and om.has_method("is_split_window") and bool(om.call("is_split_window"))
+
+
+func is_split_child() -> bool:
+	var om := orders_mgr()
+	return om != null and om.has_method("is_split_child") and bool(om.call("is_split_child"))
+
+
+func is_sim_readonly() -> bool:
+	var om := orders_mgr()
+	return om != null and om.has_method("is_sim_client_readonly") and bool(om.call("is_sim_client_readonly"))
+
+
+func _poll_split_commands() -> void:
+	var om := orders_mgr()
+	if om == null or not om.has_method("split_cmd_path"):
+		return
+	var fp := String(om.call("split_cmd_path"))
+	if fp == "" or not FileAccess.file_exists(fp):
+		return
+	var rf := FileAccess.open(fp, FileAccess.READ)
+	if rf == null:
+		return
+	var txt := rf.get_as_text()
+	rf.close()
+	var parsed: Variant = JSON.parse_string(txt)
+	if not (parsed is Dictionary):
+		return
+	var cmds_v: Variant = (parsed as Dictionary).get("cmds")
+	if not (cmds_v is Array):
+		return
+	for c_v in (cmds_v as Array):
+		if not (c_v is Dictionary):
+			continue
+		var cmd := c_v as Dictionary
+		var seq := int(cmd.get("seq", 0))
+		if seq <= _ipc_cmd_seen:
+			continue
+		_ipc_cmd_seen = seq
+		var op := String(cmd.get("op", ""))
+		if op == "create_order":
+			var tp_a: Variant = cmd.get("target")
+			var tp := Vector3.ZERO
+			if tp_a is Array and (tp_a as Array).size() >= 3:
+				tp = Vector3(float((tp_a as Array)[0]), float((tp_a as Array)[1]), float((tp_a as Array)[2]))
+			var mpis: Array = (cmd.get("manual_pis", []) as Array).duplicate()
+			om.call("create_order", int(cmd.get("team", 0)), String(cmd.get("type", "attack")), tp, mpis, String(cmd.get("pt_label", "")))
+		elif op == "cancel_order":
+			om.call("cancel_order", int(cmd.get("oid", 0)))
+		elif op == "release_all":
+			om.call("release_all", int(cmd.get("team", -1)))
+		elif op == "reinforce_blocked":
+			om.call("reinforce_blocked_order", int(cmd.get("oid", 0)))
+		elif op == "delegate_team":
+			delegate_team_to_ai(int(cmd.get("team", 0)), bool(cmd.get("on", false)))
+		elif op == "spectate_lock":
+			om.set("spectate_lock", bool(cmd.get("on", false)))
+	_publish_split_state()
+
+
+func _publish_split_state() -> void:
+	var om := orders_mgr()
+	if om == null or not om.has_method("split_state_path"):
+		return
+	var fp := String(om.call("split_state_path"))
+	if fp == "":
+		return
+	var dir_p := ProjectSettings.globalize_path("user://solo_split")
+	DirAccess.make_dir_recursive_absolute(dir_p)
+	var sums := {}
+	for tm in _teams():
+		var arr_s: Array = []
+		for row_v in platoon_hud_summary(int(tm)):
+			if not (row_v is Dictionary):
+				continue
+			var rd := row_v as Dictionary
+			var tv: Variant = rd.get("target", Vector3.ZERO)
+			var tp := tv as Vector3 if tv is Vector3 else Vector3.ZERO
+			arr_s.append({
+				"pi": int(rd.get("pi", 0)),
+				"phase": String(rd.get("phase", "IDLE")),
+				"tac": int(rd.get("tac", 0)),
+				"tac_lbl": String(rd.get("tac_lbl", "")),
+				"target": [tp.x, tp.y, tp.z],
+				"pt": String(rd.get("pt", "")),
+				"live": int(rd.get("live", 0)),
+				"peak": int(rd.get("peak", 0)),
+				"loss_pct": int(rd.get("loss_pct", 0)),
+				"formation_label": String(rd.get("formation_label", "")),
+				"is_main": bool(rd.get("is_main", false)),
+			})
+		sums[str(int(tm))] = arr_s
+	var deleg := {}
+	for k in _ai_delegated_teams.keys():
+		deleg[str(int(k))] = bool(_ai_delegated_teams[k])
+	var payload := {
+		"t": t,
+		"orders_snap": om.call("export_split_snapshot"),
+		"delegated": deleg,
+		"summaries": sums,
+		"radio": drain_radio_feed(),
+	}
+	var wf := FileAccess.open(fp, FileAccess.WRITE)
+	if wf != null:
+		wf.store_string(JSON.stringify(payload))
+		wf.close()
+
+
+func _poll_split_state() -> void:
+	var om := orders_mgr()
+	if om == null or not om.has_method("split_state_path"):
+		return
+	var fp := String(om.call("split_state_path"))
+	if fp == "" or not FileAccess.file_exists(fp):
+		return
+	var rf := FileAccess.open(fp, FileAccess.READ)
+	if rf == null:
+		return
+	var parsed: Variant = JSON.parse_string(rf.get_as_text())
+	rf.close()
+	if not (parsed is Dictionary):
+		return
+	var d := parsed as Dictionary
+	var os_v: Variant = d.get("orders_snap")
+	if os_v is Dictionary and om.has_method("apply_split_snapshot"):
+		om.call("apply_split_snapshot", os_v as Dictionary)
+	var dg_v: Variant = d.get("delegated")
+	if dg_v is Dictionary:
+		for k in (dg_v as Dictionary).keys():
+			_ai_delegated_teams[int(k)] = bool((dg_v as Dictionary)[k])
+	var sm_v: Variant = d.get("summaries")
+	if sm_v is Dictionary:
+		var out_sum := {}
+		for tk in (sm_v as Dictionary).keys():
+			var rows_out: Array = []
+			var rv: Variant = (sm_v as Dictionary)[tk]
+			if rv is Array:
+				for row_v in (rv as Array):
+					if not (row_v is Dictionary):
+						continue
+					var rd := row_v as Dictionary
+					var ta: Variant = rd.get("target")
+					var tp := Vector3.ZERO
+					if ta is Array and (ta as Array).size() >= 3:
+						tp = Vector3(float((ta as Array)[0]), float((ta as Array)[1]), float((ta as Array)[2]))
+					var copy_r := rd.duplicate(true)
+					copy_r["target"] = tp
+					rows_out.append(copy_r)
+			out_sum[int(tk)] = rows_out
+		_split_snap_summary = out_sum
+	var rad_v: Variant = d.get("radio")
+	if rad_v is Array:
+		for ev_v in (rad_v as Array):
+			if ev_v is Dictionary:
+				_radio_buf.append(ev_v)
+		while _radio_buf.size() > 16:
+			_radio_buf.remove_at(0)
+
+
 func platoon_hud_summary(team: int) -> Array:
+	if is_split_window() and _split_snap_summary.has(team):
+		var sv: Variant = _split_snap_summary[team]
+		if sv is Array and not (sv as Array).is_empty():
+			return sv as Array
 	var out: Array = []
 	for pi_v in platoon_ids(team):
 		var pi := int(pi_v)
@@ -5616,6 +5851,11 @@ func reset_match() -> void:
 	_net_at = -99.0
 	_fe_tick_at = -99.0
 	_radio_buf.clear()
+	_ai_delegated_teams.clear()
+	_ipc_cmd_seen = 0
+	_ipc_poll_at = -99.0
+	_ipc_pub_at = -99.0
+	_split_snap_summary.clear()
 	if _fort_mgr_ref != null:
 		_fort_mgr_ref.call("reset")
 	if _orders_mgr_ref != null:

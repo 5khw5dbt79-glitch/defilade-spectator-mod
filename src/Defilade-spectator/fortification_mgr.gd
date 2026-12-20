@@ -51,6 +51,8 @@ var _fe_active := {}         # squad sid -> {sq, team, pi, at, stroke, until, de
 var _fe_sq_cd := {}          # squad sid -> 上次触发野战筑垒时间
 var _fe_sites := {0: [], 1: [], 2: []}
 var _tracked_strokes := {}   # stroke sid -> {"fe": bool, "dug": int, "team": int}
+var _owed_seen_at := {}      # Vector2i -> 首次见到 owed/done>=1 的时间
+var _audit_trench_at := -99.0
 
 var diag := {
 	"pt_trench": 0,
@@ -77,6 +79,8 @@ func reset() -> void:
 	_fe_sq_cd.clear()
 	_fe_sites = {0: [], 1: [], 2: []}
 	_tracked_strokes.clear()
+	_owed_seen_at.clear()
+	_audit_trench_at = -99.0
 	diag["pt_trench"] = 0
 	diag["pt_dug"] = 0
 	diag["pt_house"] = 0
@@ -452,8 +456,24 @@ func _stake_fire_trench(team: int, mid2: Vector2, y_ref: float, f2: Vector2, len
 	}
 
 
+func _is_sq_player_locked(sn: Node) -> bool:
+	if not is_instance_valid(sn) or not bool(sn.get("player")):
+		return false
+	if _ch != null and is_instance_valid(_ch) and _ch.has_method("is_team_delegated"):
+		var tm := int(sn.get("team"))
+		if bool(_ch.call("is_team_delegated", tm)):
+			return false
+	return true
+
+
+func _is_sim_readonly() -> bool:
+	if _ch != null and is_instance_valid(_ch) and _ch.has_method("is_sim_readonly"):
+		return bool(_ch.call("is_sim_readonly"))
+	return false
+
+
 func _order_squad_dig(sn: Node, work_at: Vector3) -> bool:
-	if _ch == null or not is_instance_valid(sn) or bool(sn.get("player")):
+	if _ch == null or _is_sim_readonly() or not is_instance_valid(sn) or _is_sq_player_locked(sn):
 		return false
 	var mems: Variant = _ch.call("_members_of", sn)
 	var live_v: Variant = _ch.call("_live", mems) if mems is Array else []
@@ -475,7 +495,7 @@ func _order_squad_dig(sn: Node, work_at: Vector3) -> bool:
 # ------------------------------------------------------------------ 1. 据点固定工事（巩固期）
 
 func fortify_captured_point(p: Dictionary, center: Vector3, is_tick: bool) -> void:
-	if _ch == null or center == Vector3.ZERO:
+	if _ch == null or _is_sim_readonly() or center == Vector3.ZERO:
 		return
 	var team := int(p["team"])
 	var owner := int(_ch.call("_post_owner_near", center, 22.0))
@@ -692,7 +712,7 @@ func assign_point_diggers(p: Dictionary, center: Vector3) -> void:
 			break
 		if builder == null:
 			builder = sn
-	if builder == null or bool(builder.get("player")):
+	if builder == null or _is_sq_player_locked(builder):
 		return
 	var sid := builder.get_instance_id()
 	var prev_v: Variant = _pt_ordered_sq.get(sid)
@@ -781,10 +801,86 @@ func _squad_class_trench_spec(sq: Node, role_k: int) -> Dictionary:
 	return {"len": 8.5, "style": FW_STYLE_ZIGZAG, "ahead": 1.5}
 
 
+## 定期巡检原版工事状态（仅权威端）：
+## 1. 清理「已挖完(dug==1)但 works 键仍残留」的幽灵黄线（例如前哨站交通壕挖好仍显示未挖）
+## 2. 冲刷卡在 owed/done>=1.0 超过 3.5 秒的结算队列，防止挖掘机一直挂机等待
+func _audit_trench_works(tr: Node, now: float) -> void:
+	if tr == null or _is_sim_readonly() or now < _audit_trench_at:
+		return
+	_audit_trench_at = now + 2.0
+	var wv: Variant = tr.get("works")
+	var smv: Variant = tr.get("strokes")
+	if not (wv is Dictionary):
+		return
+	var works_d := wv as Dictionary
+	var st_map: Dictionary = smv as Dictionary if smv is Dictionary else {}
+	# 1. 清除已挖完但残留黄线的 stroke section 幽灵键
+	var cleared_ghost := 0
+	if not st_map.is_empty():
+		var ghost_keys: Array = []
+		for k_v in works_d.keys():
+			if not (k_v is Vector2i):
+				continue
+			var ck := k_v as Vector2i
+			if ck.x < 1000000 or ck.x >= 2000000:
+				continue
+			var st_obj: Variant = st_map.get(ck.x - 1000000)
+			if not (st_obj is Object) or not is_instance_valid(st_obj as Object):
+				ghost_keys.append(ck)
+				continue
+			var dug_arr_v: Variant = (st_obj as Object).get("dug")
+			if dug_arr_v is PackedByteArray:
+				var da := dug_arr_v as PackedByteArray
+				if ck.y >= 0 and ck.y < da.size() and da[ck.y] == 1:
+					ghost_keys.append(ck)
+		for gk_v in ghost_keys:
+			var gk := gk_v as Vector2i
+			works_d.erase(gk)
+			if tr.has_method("_mark_staked"):
+				tr.call("_mark_staked", gk, false)
+			_owed_seen_at.erase(gk)
+			cleared_ghost += 1
+		if cleared_ghost > 0 and _ch != null:
+			_ch.call("_log_raw", "FORT ghost_cleared=%d (已挖完但残留黄线)" % cleared_ghost)
+	# 2. 冲刷卡在 owed 或 done>=1.0 超过 3.5 秒的结算任务（避免挖掘机挂机）
+	var need_flush := false
+	var live_owed := {}
+	for k_v in works_d.keys():
+		if not (k_v is Vector2i):
+			continue
+		var ck := k_v as Vector2i
+		var ent_v: Variant = works_d[ck]
+		if not (ent_v is Dictionary):
+			continue
+		var ent := ent_v as Dictionary
+		var stuck_done := ent.has("owed") or float(ent.get("done", 0.0)) >= 1.0
+		if not stuck_done:
+			continue
+		live_owed[ck] = true
+		if not _owed_seen_at.has(ck):
+			_owed_seen_at[ck] = now
+		elif now - float(_owed_seen_at[ck]) >= 3.5:
+			need_flush = true
+	for ok_v in _owed_seen_at.keys():
+		if not live_owed.has(ok_v):
+			_owed_seen_at.erase(ok_v)
+	if not need_flush:
+		var qv: Variant = tr.get("_dig_owed")
+		if qv is Array and not (qv as Array).is_empty():
+			need_flush = true
+	if need_flush and tr.has_method("finish_owed"):
+		var flushed := bool(tr.call("finish_owed"))
+		if flushed and _ch != null:
+			_ch.call("_log_raw", "FORT flush_owed=ok (防挖掘机卡结算挂机)")
+
+
 ## 维护中的野战紧急筑垒，并检测「推进受阻 / 远离被遗忘」的班是否转入就地挖壕
 func tick_field_entrench() -> void:
+	if _is_sim_readonly():
+		return
 	var now := _now()
 	var tr := _trench_net()
+	_audit_trench_works(tr, now)
 	var st_map: Dictionary = {}
 	if tr != null:
 		var smv: Variant = tr.get("strokes")
@@ -797,7 +893,7 @@ func tick_field_entrench() -> void:
 			_fe_active.erase(sid)
 			continue
 		var sn := sq_v as Node
-		if bool(sn.get("player")) or now >= float(rec.get("until", 0.0)) or int(sn.get("cmd")) == CMD_WITHDRAW:
+		if _is_sq_player_locked(sn) or now >= float(rec.get("until", 0.0)) or int(sn.get("cmd")) == CMD_WITHDRAW:
 			clear_squad_build_orders(sn, true)
 			continue
 		var stroke_id := int(rec.get("stroke", 0))
@@ -834,7 +930,7 @@ func tick_field_entrench() -> void:
 
 ## 对已判定为 STALLED 的排做逐班差异化评估：仅合适且安全的班才就地构筑临时阵地
 func evaluate_stalled_platoon(p: Dictionary) -> int:
-	if _ch == null:
+	if _ch == null or _is_sim_readonly():
 		return 0
 	var team := int(p["team"])
 	if bool(_ch.call("_is_behind", team, 10.0)):
@@ -864,7 +960,7 @@ func evaluate_stalled_platoon(p: Dictionary) -> int:
 		if not is_instance_valid(sq_v) or not bool(_ch.call("_has_live", sq_v)):
 			continue
 		var sn := sq_v as Node
-		if bool(sn.get("player")):
+		if _is_sq_player_locked(sn):
 			continue
 		var rc_t := int(_ch.call("_rc_busy_task", sn))
 		if rc_t == 1 or rc_t == 5 or rc_t == 14:

@@ -7,6 +7,10 @@ const TAC_ENTRENCHING := 4
 
 var _ch: Node = null
 var _net_cls: Script = null
+var _split_cls: Script = null
+var _replay_cls: Script = null
+var _cls_cache: Dictionary = {}
+var _ipc_cmd_seq := 0
 var orders: Array = []          # [{id, team, type, type_lbl, target_point, pt_name, priority, mode, assigned_platoons, status, status_msg, created_t, hold_stable_t, blocked_notified, archived_at}]
 var _pin_map := {}              # "team_pi" -> order_id
 var _next_id := 1
@@ -24,6 +28,7 @@ func reset() -> void:
 	_pin_map.clear()
 	_next_id = 1
 	_tick_at = -99.0
+	_ipc_cmd_seq = 0
 
 
 func _now() -> float:
@@ -34,42 +39,241 @@ func _now() -> float:
 	return 0.0
 
 
+func _resolve_global_script(cls_name: String, fallbacks: Array) -> Script:
+	if _cls_cache.is_empty():
+		for e in ProjectSettings.get_global_class_list():
+			if e is Dictionary:
+				var cn := String((e as Dictionary).get("class", ""))
+				var cp := String((e as Dictionary).get("path", ""))
+				if cn != "" and cp != "":
+					_cls_cache[cn] = cp
+	var hit := String(_cls_cache.get(cls_name, ""))
+	if hit != "" and ResourceLoader.exists(hit):
+		var sc0 := load(hit) as Script
+		if sc0 != null:
+			return sc0
+	for fp in fallbacks:
+		var ps := String(fp)
+		if ResourceLoader.exists(ps):
+			var sc1 := load(ps) as Script
+			if sc1 != null:
+				return sc1
+	return null
+
+
 func _net_script() -> Script:
 	if _net_cls == null:
-		for e in ProjectSettings.get_global_class_list():
-			if e is Dictionary and String((e as Dictionary).get("class", "")) == "Net":
-				var np := String((e as Dictionary).get("path", ""))
-				if np != "" and ResourceLoader.exists(np):
-					_net_cls = load(np) as Script
-					if _net_cls != null:
-						return _net_cls
-		for fp in ["res://scripts/core/net.gd", "res://scripts/misc/net.gd"]:
-			if ResourceLoader.exists(fp):
-				_net_cls = load(fp) as Script
-				if _net_cls != null:
-					break
+		_net_cls = _resolve_global_script("Net", ["res://scripts/core/net.gd", "res://scripts/misc/net.gd"])
 	return _net_cls
 
 
-## P4 联机权限隔离：单机或权威房主开启；联机客机或纯观战锁定时只读展示
-func authority_info() -> Dictionary:
-	if spectate_lock:
-		return {"allowed": false, "mode": "spectate", "label": "纯观战锁定（可解锁）"}
+func _split_script() -> Script:
+	if _split_cls == null:
+		_split_cls = _resolve_global_script("SoloSplit", ["res://scripts/core/solo_split.gd"])
+	return _split_cls
+
+
+func _replay_script() -> Script:
+	if _replay_cls == null:
+		_replay_cls = _resolve_global_script("ReplayPlay", ["res://scripts/core/replay_play.gd"])
+	return _replay_cls
+
+
+func _has_script_method(sc: Script, method_name: String) -> bool:
+	if sc == null:
+		return false
+	for md in sc.get_script_method_list():
+		if typeof(md) == TYPE_DICTIONARY and String((md as Dictionary).get("name", "")) == method_name:
+			return true
+	return false
+
+
+func is_split_window() -> bool:
+	var ss := _split_script()
+	if ss == null:
+		return false
+	if _has_script_method(ss, "joined") and bool(ss.call("joined")):
+		return true
+	return false
+
+
+func is_split_child() -> bool:
+	var ss := _split_script()
+	if ss != null:
+		var ic: Variant = ss.get("is_child")
+		if ic != null and bool(ic):
+			return true
+	return OS.get_environment("DEFILADE_BATTLE") != "" and DisplayServer.get_name() == "headless"
+
+
+func split_nonce() -> String:
+	var ss := _split_script()
+	if ss != null:
+		var inst: Variant = ss.get("i")
+		if inst is Object and is_instance_valid(inst as Object):
+			var nv: Variant = (inst as Object).get("nonce")
+			if nv != null:
+				return String(nv)
+	return ""
+
+
+func is_replay_running() -> bool:
+	var rp := _replay_script()
+	if rp == null:
+		return false
+	var rv: Variant = rp.get("running")
+	var av: Variant = rp.get("active")
+	return (rv != null and bool(rv)) or (av != null and bool(av))
+
+
+## 是否为客户端傀儡（含 SoloSplit 渲染窗口、回放、联机客机）。指挥链和工事管理器严禁在傀儡端写兵/挖壕，防止 NetWorks stroke id 失步。
+func is_sim_client_readonly() -> bool:
+	if is_split_window() or is_replay_running():
+		return true
 	var ns := _net_script()
 	if ns != null:
-		var has_pup := false
-		for md in ns.get_script_method_list():
-			if typeof(md) == TYPE_DICTIONARY and String((md as Dictionary).get("name", "")) == "puppet":
-				has_pup = true
-				break
-		var is_pup := has_pup and bool(ns.call("puppet"))
+		var is_pup := _has_script_method(ns, "puppet") and bool(ns.call("puppet"))
 		var role_v: Variant = ns.get("role")
 		var role_i := int(role_v) if role_v != null else 0
 		if is_pup or role_i == 2:
+			return true
+	return false
+
+
+## P4 联机权限隔离：正确区分 SoloSplit 单机双进程（实际为单机）、回放观战与真实联机客机
+func authority_info() -> Dictionary:
+	if spectate_lock:
+		return {"allowed": false, "mode": "spectate", "label": "纯观战锁定（可解锁）"}
+	if is_replay_running():
+		return {"allowed": false, "mode": "replay", "label": "回放观战 · 只读"}
+	var ss := _split_script()
+	var split_joined := is_split_window()
+	var split_single := ss != null and _has_script_method(ss, "single_player") and bool(ss.call("single_player"))
+	if split_joined:
+		return {"allowed": true, "mode": "solo_split", "label": "单机双核 · 指挥权"}
+	var ns := _net_script()
+	if ns != null:
+		var is_pup := _has_script_method(ns, "puppet") and bool(ns.call("puppet"))
+		var role_v: Variant = ns.get("role")
+		var role_i := int(role_v) if role_v != null else 0
+		if (is_pup or role_i == 2) and not split_single:
 			return {"allowed": false, "mode": "client", "label": "联机客机观战 · 只读"}
 		if role_i == 1:
 			return {"allowed": true, "mode": "host", "label": "房主指挥权 · 开启"}
 	return {"allowed": true, "mode": "solo", "label": "指挥权限 · 玩家"}
+
+
+func split_cmd_path() -> String:
+	var n := split_nonce()
+	if n == "":
+		return ""
+	return "user://solo_split/%s.mod_cmd" % n
+
+
+func split_state_path() -> String:
+	var n := split_nonce()
+	if n == "":
+		return ""
+	return "user://solo_split/%s.mod_state" % n
+
+
+func queue_split_cmd(payload: Dictionary) -> bool:
+	var fp := split_cmd_path()
+	if fp == "":
+		return false
+	var dir_p := ProjectSettings.globalize_path("user://solo_split")
+	DirAccess.make_dir_recursive_absolute(dir_p)
+	var cmds: Array = []
+	if FileAccess.file_exists(fp):
+		var rf := FileAccess.open(fp, FileAccess.READ)
+		if rf != null:
+			var parsed: Variant = JSON.parse_string(rf.get_as_text())
+			rf.close()
+			if parsed is Dictionary and (parsed as Dictionary).get("cmds") is Array:
+				cmds = (parsed as Dictionary)["cmds"] as Array
+	_ipc_cmd_seq += 1
+	var entry := payload.duplicate(true)
+	entry["seq"] = _ipc_cmd_seq
+	entry["ms"] = Time.get_ticks_msec()
+	cmds.append(entry)
+	if cmds.size() > 32:
+		cmds = cmds.slice(cmds.size() - 32)
+	var wf := FileAccess.open(fp, FileAccess.WRITE)
+	if wf == null:
+		return false
+	wf.store_string(JSON.stringify({"seq": _ipc_cmd_seq, "cmds": cmds}))
+	wf.close()
+	return true
+
+
+func export_split_snapshot() -> Dictionary:
+	var out_orders: Array = []
+	for o_v in orders:
+		if not (o_v is Dictionary):
+			continue
+		var od := o_v as Dictionary
+		var tp_v: Variant = od.get("target_point", Vector3.ZERO)
+		var tp := tp_v as Vector3 if tp_v is Vector3 else Vector3.ZERO
+		out_orders.append({
+			"id": int(od.get("id", 0)),
+			"team": int(od.get("team", 0)),
+			"type": String(od.get("type", "attack")),
+			"type_lbl": String(od.get("type_lbl", "任务")),
+			"target_point": [tp.x, tp.y, tp.z],
+			"pt_name": String(od.get("pt_name", "")),
+			"priority": int(od.get("priority", 100)),
+			"mode": String(od.get("mode", "auto")),
+			"assigned_platoons": (od.get("assigned_platoons", []) as Array).duplicate(),
+			"status": String(od.get("status", "active")),
+			"status_msg": String(od.get("status_msg", "")),
+			"created_t": float(od.get("created_t", 0.0)),
+			"hold_stable_t": float(od.get("hold_stable_t", 0.0)),
+			"blocked_notified": bool(od.get("blocked_notified", false)),
+			"archived_at": float(od.get("archived_at", -1.0)),
+		})
+	return {
+		"orders": out_orders,
+		"pin_map": _pin_map.duplicate(true),
+		"next_id": _next_id,
+		"spectate_lock": spectate_lock,
+	}
+
+
+func apply_split_snapshot(snap: Dictionary) -> void:
+	var new_orders: Array = []
+	var ov: Variant = snap.get("orders")
+	if ov is Array:
+		for d_v in (ov as Array):
+			if not (d_v is Dictionary):
+				continue
+			var d := d_v as Dictionary
+			var tp_a: Variant = d.get("target_point")
+			var tp := Vector3.ZERO
+			if tp_a is Array and (tp_a as Array).size() >= 3:
+				tp = Vector3(float((tp_a as Array)[0]), float((tp_a as Array)[1]), float((tp_a as Array)[2]))
+			new_orders.append({
+				"id": int(d.get("id", 0)),
+				"team": int(d.get("team", 0)),
+				"type": String(d.get("type", "attack")),
+				"type_lbl": String(d.get("type_lbl", "任务")),
+				"target_point": tp,
+				"pt_name": String(d.get("pt_name", "")),
+				"priority": int(d.get("priority", 100)),
+				"mode": String(d.get("mode", "auto")),
+				"assigned_platoons": (d.get("assigned_platoons", []) as Array).duplicate(),
+				"status": String(d.get("status", "active")),
+				"status_msg": String(d.get("status_msg", "")),
+				"created_t": float(d.get("created_t", 0.0)),
+				"hold_stable_t": float(d.get("hold_stable_t", 0.0)),
+				"blocked_notified": bool(d.get("blocked_notified", false)),
+				"archived_at": float(d.get("archived_at", -1.0)),
+			})
+	orders = new_orders
+	var pm: Variant = snap.get("pin_map")
+	if pm is Dictionary:
+		_pin_map = (pm as Dictionary).duplicate(true)
+	if snap.has("next_id"):
+		_next_id = int(snap["next_id"])
 
 
 func has_authority() -> bool:
@@ -240,9 +444,27 @@ func _unpin_platoon(team: int, pi: int) -> void:
 			od["archived_at"] = _now()
 
 
+func set_spectate_lock(on: bool) -> void:
+	spectate_lock = on
+	if is_split_window():
+		queue_split_cmd({"op": "spectate_lock", "on": on})
+
+
 func create_order(team: int, otype: String, target: Vector3, manual_pis: Array = [], pt_label: String = "") -> Dictionary:
 	if not has_authority():
 		return {"ok": false, "why": String(authority_info().get("label", "无权下达任务"))}
+	if is_split_window():
+		var sent := queue_split_cmd({
+			"op": "create_order",
+			"team": team,
+			"type": otype,
+			"target": [target.x, target.y, target.z],
+			"manual_pis": manual_pis.duplicate(),
+			"pt_label": pt_label,
+		})
+		if sent:
+			return {"ok": true, "queued": true, "id": 0, "pis": manual_pis.duplicate(), "assigned_platoons": manual_pis.duplicate(), "type_lbl": _type_label(otype)}
+		return {"ok": false, "why": "战局核心通讯通道未就绪，请稍候重试"}
 	if _ch == null or not is_instance_valid(_ch):
 		return {"ok": false, "why": "指挥链未启用"}
 	var res := _pick_platoons(team, target, otype, manual_pis)
@@ -305,6 +527,9 @@ func create_order(team: int, otype: String, target: Vector3, manual_pis: Array =
 
 
 func cancel_order(oid: int) -> void:
+	if is_split_window():
+		queue_split_cmd({"op": "cancel_order", "oid": oid})
+		return
 	for o_v in orders:
 		if not (o_v is Dictionary):
 			continue
@@ -331,6 +556,9 @@ func cancel_order(oid: int) -> void:
 
 
 func release_all(team: int = -1) -> void:
+	if is_split_window():
+		queue_split_cmd({"op": "release_all", "team": team})
+		return
 	for o_v in orders:
 		if not (o_v is Dictionary):
 			continue
@@ -343,6 +571,11 @@ func release_all(team: int = -1) -> void:
 
 
 func reinforce_blocked_order(oid: int) -> Dictionary:
+	if is_split_window():
+		var sent := queue_split_cmd({"op": "reinforce_blocked", "oid": oid})
+		if sent:
+			return {"ok": true, "queued": true, "pis": []}
+		return {"ok": false, "why": "战局核心通讯通道未就绪"}
 	for o_v in orders:
 		if not (o_v is Dictionary):
 			continue
