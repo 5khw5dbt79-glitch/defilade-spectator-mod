@@ -23,8 +23,8 @@
 
 | 版本 | 文件名 | 大小 | 包含内容 | 适合人群 |
 | --- | --- | --- | --- | --- |
-| **完整整合版** | `Defilade-Spectator-ModPack-v4.0.3.zip` | 381 KB | 全视角观战 HUD + AI 三级指挥链 + 工事/任务单 + 动态编制 + 19 图战区称号与动态对话 + 独立老兵档案 + 315 地区王牌 + 督战 + MVP 赛后战报 + 十档倍速条 + 性能监测（附 `切换纯老兵模式.cmd` / `切换完整观战模式.cmd`） | 想体验完整观战、AI 指挥与老兵成长系统的玩家 |
-| **老兵档案独立版** | `Defilade-Veterans-Standalone-v4.0.3.zip` | 73 KB | 仅含独立老兵服役档案（`Alt+J`）+ 实时战术击杀播报（`Alt+K`）+ 迷雾安全 3D 军衔星标 + 9 大战区 315 地区王牌 + 督战 + MVP 赛后战报自动归档（**零观战 HUD / 零 AI 指挥链**） | 只想保留原版游玩体验与帧率，仅增加老兵成长与战报的玩家 |
+| **完整整合版** | `Defilade-Spectator-ModPack-v4.0.4.zip` | 1.33 MB | 全视角观战 HUD + 44 张同源士兵/载具高清卡面 + AI 三级指挥链 + 工事/任务单 + 动态编制 + 19 图战区称号与动态对话 + 独立老兵档案 + 315 地区王牌 + 督战 + MVP 赛后战报 + 十档倍速条 + 性能监测（附 `切换纯老兵模式.cmd` / `切换完整观战模式.cmd`） | 想体验完整观战、AI 指挥与老兵成长系统的玩家 |
+| **老兵档案独立版** | `Defilade-Veterans-Standalone-v4.0.4.zip` | 73 KB | 仅含独立老兵服役档案（`Alt+J`）+ 实时战术击杀播报（`Alt+K`）+ 迷雾安全 3D 军衔星标 + 9 大战区 315 地区王牌 + 督战 + MVP 赛后战报自动归档（**零观战 HUD / 零 AI 指挥链**） | 只想保留原版游玩体验与帧率，仅增加老兵成长与战报的玩家 |
 
 > **Demo 版归档说明**：原 **Defilade Demo** 时期版本保留在 [Releases 历史版本（`v3.0.3` 及更早）](https://github.com/5khw5dbt79-glitch/defilade-spectator-mod/releases) 中，当前 `main` 分支与 `latest` 发布仅面向 **Steam 正式版**。
 
@@ -100,12 +100,21 @@
 
 ## 更新记录
 
-### v4.0.3（当前最新 · `SoloSplit` 双核适配与 4 项群聊反馈热修）
+### v4.0.4（当前最新 · 士兵卡 / 载具卡全量修复 & 内置 44 张同源卡面）
+- **精确枚举驱动**：新增 `SOLDIER_KIND_CARDS`（`SoldierClass.Kind 0..17`）与 `VEH_KIND_CARDS`（`Vehicle.Kind 0..31`），对齐正式版 `rts_sidebar.gd` / `after_action.gd` 及 `defilade-wiki-miniapp` 素材表。
+- **三方阵营与季节目录**：`_card_tex()` 优先加载 `res://Assets/UI/cards/<blue|red|rebels>/<snow|grass>/<name>.png`，缺失项（`AH-64 阿帕奇`、支援兵、迫击炮副手、搬运兵等）自动回退至随包内置的 **44 张同源 `.webp` 渲染图**（`Defilade-spectator/cards/`）。
+- **修复错图、漏名与拉伸**：修复机枪手/医疗兵/支援兵/火箭兵/挖掘机等错配，补全 `T-90M` / `M1A2` / `Ka-52` / `AH-64` / `防空载具` / `架桥坦克` 中文规则，并新增 `_fit_photo_rect()` 保持真实宽高比居中绘制。
+- **验证说明**：44/44 素材引用核验无缺失、`spectator_hud.gd` 0 静态错误、`audit_retail.py` 全项 `OK`；**卡面显示与 `SoloSplit` 双进程 IPC 暂未实机验证**。
+
+<details>
+<summary><b>v4.0.3 — `SoloSplit` 双核适配与 4 项群聊反馈热修</b></summary>
+
 - **修复打人机误判「联机客机观战 · 只读」**：适配正式版 `SoloSplit` 单机双进程架构，正确显示 **「单机双核 · 指挥权」**，并独立区分 **「回放观战 · 只读」** 与真实联机客机。
 - **双核 IPC 同步与无头端瘦身**：`bootstrap.gd` 在无头子进程仅挂载 `command_chain.gd`；窗口端禁止写傀儡兵力 / `TrenchNet._stroke_next`，通过轻量 JSON IPC 通道与模拟端双向同步任务单、排状态与电台。
 - **修复前哨站交通壕黄线残留与挖掘机挂机**：彻底消除双进程战壕 stroke id 失步；权威端每 `2s` 巡检自动清除 `dug == 1` 幽灵黄线，并冲刷卡住的 `owed / done >= 1.0` 结算队列。
 - **修复玩家选方不动 / 交还托管无效**：新增显式 `_ai_delegated_teams` 托管机制，点击 **「全托管（交回AI）」** 即可真正让 AI 指挥链接管该方（可随时点 **「收回控制权（AI托管中）」** 切回手操）。
-- **验证说明**：已通过 `audit_retail.py`（全项 `OK`）、PowerShell AST 与 ZIP 内容校验；**`SoloSplit` 双进程 IPC 与交通壕清理暂未实机验证**。
+
+</details>
 
 <details>
 <summary><b>v4.0.2 — 适配正式版 `v0.1.256` & 防缓存崩溃</b></summary>

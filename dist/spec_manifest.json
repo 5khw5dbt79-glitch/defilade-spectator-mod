@@ -1,26 +1,26 @@
 {
     "mod_name":  "Defilade 正式版观战指挥整合包",
     "author":  "RyanGevin",
-    "version":  "v4.0.3",
-    "build_stamp":  "2026-12-20 17:06",
-    "released_at":  "2026-12-20T17:06:46+08:00",
+    "version":  "v4.0.4",
+    "build_stamp":  "2026-12-20 19:12",
+    "released_at":  "2026-12-20T19:12:44+08:00",
     "game_version":  "v0.1.256",
     "changelog":  [
-                      "【修复打人机误判联机客机】适配正式版 SoloSplit 单机双进程架构：正确识别「单机双核 · 指挥权」（不再把打人机误锁成「联机客机观战 · 只读」），并单独区分「回放观战 · 只读」与真实联机客机",
-                      "【双核 IPC 同步 \u0026 无头端瘦身】bootstrap.gd 在 SoloSplit 无头战斗子进程仅挂载指挥链（跳过 HUD / 倍速 UI / 独立老兵界面）；窗口端严禁写傀儡兵力与战壕 stroke id，通过轻量 JSON IPC（user://solo_split/\u003cnonce\u003e.mod_cmd / .mod_state）与模拟端双向同步任务单、排状态与电台",
-                      "【修复交通壕黄线残留与挖掘机挂机】彻底杜绝窗口端/子进程端并行规划战壕导致的 NetWorks stroke id 失步；并在 fortification_mgr.gd 增加权威端巡检，自动清除已挖完（dug==1）却残留的幽灵黄线、冲刷卡在 owed/done\u003e=1.0 的结算队列",
-                      "【修复开局选方不动 / 交还托管无效】新增 _ai_delegated_teams 显式托管开关，玩家点击「全托管（交回AI）」后真正放开 AI 指挥链接管该阵营（按钮切换为「收回控制权（AI托管中）」且不篡改原版 sq.player）"
+                      "【士兵卡与载具卡全面修复】新增精确枚举映射 SOLDIER_KIND_CARDS（SoldierClass.Kind 0..17）与 VEH_KIND_CARDS（Vehicle.Kind 0..31），完整对齐正式版 rts_sidebar.gd / after_action.gd 与 defilade-wiki-miniapp 素材表",
+                      "【三方阵营与季节卡面目录】_card_tex() 支持 res://Assets/UI/cards/\u003cblue|red|rebels\u003e/\u003csnow|grass\u003e/\u003cname\u003e.png 优先读取，缺失项（AH-64 阿帕奇、支援兵、迫击炮副手、搬运兵等）自动回退至随包内置的 44 张 wiki 同源高清 .webp 渲染图",
+                      "【修复错图/缺名/拉伸变形】修复机枪手误用固定重机枪位图、医疗兵/后送兵倒置、支援兵错用迫击炮图、火箭兵误用 ATGM 图、挖掘机误用工兵图等问题；补全 T-90M / M1A2 / Ka-52 / AH-64 / 防空载具 / 架桥坦克 中文规则；新增 _fit_photo_rect() 保持原图真实宽高比不再拉伸",
+                      "包含 v4.0.3 全部修复（SoloSplit 单机双核 IPC 同步、打人机权限恢复、前哨站交通壕幽灵黄线清理、全托管 AI 接管开关）"
                   ],
     "packages":  {
                      "spectator_bundle":  {
-                                              "filename":  "Defilade-Spectator-ModPack-v4.0.3.zip",
-                                              "size":  390343,
-                                              "sha256":  "B533E13A0FDBF073807B5226C80F84CA21748B62136955E4D578D0B032C379CA"
+                                              "filename":  "Defilade-Spectator-ModPack-v4.0.4.zip",
+                                              "size":  1394664,
+                                              "sha256":  "D7286043507DBC4290610BBE280E82C9B4D25D8266831D1C5862B09A92B79937"
                                           },
                      "veterans_standalone":  {
-                                                 "filename":  "Defilade-Veterans-Standalone-v4.0.3.zip",
-                                                 "size":  74274,
-                                                 "sha256":  "387882939CB591267B485B7F046FED9E30E04B778E3498692A0642203005E967"
+                                                 "filename":  "Defilade-Veterans-Standalone-v4.0.4.zip",
+                                                 "size":  74276,
+                                                 "sha256":  "4FD45DD1F41CF7D4D3CD917691DDB27FB046F4D2B02C030B1A727F413EE313C1"
                                              }
                  }
 }

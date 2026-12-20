@@ -125,13 +125,21 @@ const VEH_WORD_RULES := [
 	["m119", "M119榴弹炮"], ["howitzer", "榴弹炮"],
 	["grad", "冰雹火箭炮"], ["bm13", "火箭炮"], ["katyusha", "喀秋莎"],
 	["tos", "TOS-1A"], ["scud", "飞毛腿"], ["2s35", "2S35火炮"],
+	["t90m", "T-90M坦克"], ["t-90m", "T-90M坦克"],
+	["m1a2", "M1A2坦克"], ["abrams", "M1A2坦克"],
 	["leopard", "豹2坦克"], ["t90", "T-90坦克"], ["t-90", "T-90坦克"],
-	["t72", "T-72坦克"], ["t-72", "T-72坦克"], ["tank", "坦克"],
+	["t72", "T-72坦克"], ["t-72", "T-72坦克"],
+	["bridge", "架桥坦克"], ["bridger", "架桥坦克"], ["tank", "坦克"],
 	["bradley", "布雷德利"], ["bmp", "BMP步战车"], ["ifv", "步战车"],
 	["stryker", "斯特赖克"], ["btr", "BTR装甲车"], ["kozak", "哥萨克-5"],
 	["maxxpro", "防雷突击车"], ["mtlb", "MT-LB"], ["m113", "M113装甲车"], ["apc", "装甲车"],
+	["air defence", "防空载具"], ["air_defence", "防空载具"], ["airdef", "防空载具"],
+	["gepard", "防空载具"], ["zu-23", "防空载具"], ["zu23", "防空载具"], ["sam", "防空载具"],
 	["utility", "通用载具"], ["digger", "工程车"], ["excavator", "工程车"],
-	["ugv", "无人车"], ["hind", "雌鹿直升机"], ["blackhawk", "黑鹰直升机"],
+	["ugv", "无人车"],
+	["ka52", "卡-52直升机"], ["ka-52", "卡-52直升机"],
+	["apache", "阿帕奇直升机"], ["ah-64", "阿帕奇直升机"], ["ah64", "阿帕奇直升机"],
+	["hind", "雌鹿直升机"], ["blackhawk", "黑鹰直升机"], ["uh-60", "黑鹰直升机"],
 	["technical", "武装皮卡"], ["jeep", "吉普车"],
 	["truck", "卡车"], ["lorry", "卡车"], ["wreck", "残骸"],
 	["bus", "巴士"], ["van", "厢车"], ["tractor", "拖拉机"], ["bike", "摩托"],
@@ -4082,8 +4090,10 @@ func _veh_kind_of(v: Node) -> String:
 		return "truck"
 	var nm := _veh_name(v)
 	var raw := _veh_raw(v).to_lower()
-	if nm.contains("坦克") or raw.contains("leopard") or raw.contains("t90") or raw.contains("t72") or raw.contains("tank"):
+	if nm.contains("坦克") or raw.contains("leopard") or raw.contains("m1a2") or raw.contains("abrams") or raw.contains("t90") or raw.contains("t72") or raw.contains("tank"):
 		return "tank"
+	if nm.contains("防空") or raw.contains("airdef") or raw.contains("air_def") or raw.contains("sam") or raw.contains("gepard"):
+		return "apc"
 	if nm.contains("步战") or nm.contains("布雷德利") or raw.contains("bradley") or raw.contains("bmp") or raw.contains("ifv"):
 		return "ifv"
 	if nm.contains("装甲") or nm.contains("斯特赖克") or nm.contains("哥萨克") or nm.contains("防雷") or nm.contains("MT-LB") or nm.contains("通用载具") or raw.contains("apc") or raw.contains("btr") or raw.contains("stryker") or raw.contains("kozak") or raw.contains("maxxpro") or raw.contains("mtlb") or raw.contains("m113"):
@@ -4100,7 +4110,7 @@ func _veh_kind_of(v: Node) -> String:
 		return "digger"
 	if nm.contains("无人") or raw.contains("ugv"):
 		return "ugv"
-	if nm.contains("直升机") or nm.contains("雌鹿") or nm.contains("黑鹰"):
+	if nm.contains("直升机") or nm.contains("雌鹿") or nm.contains("黑鹰") or nm.contains("卡-52") or nm.contains("阿帕奇") or raw.contains("ka52") or raw.contains("apache"):
 		return "heli"
 	if nm.contains("轿车") or nm.contains("巴士") or nm.contains("厢车"):
 		return "car"
@@ -5903,98 +5913,351 @@ func _veh_kw_hit(s: String) -> bool:
 	return false
 
 
+# 对齐正式版 SoldierClass.Kind (0..17) 与 defilade-wiki-miniapp/src/data/art.js
+# [原版 cards 名称列表, wiki 独立回退 render 文件名]
+const SOLDIER_KIND_CARDS := {
+	0:  [["rifleman"], "soldier-rifleman.webp"],
+	1:  [["gunner"], "soldier-gunner.webp"],
+	2:  [["marksman"], "soldier-marksman.webp"],
+	3:  [["medic"], "soldier-medic.webp"],
+	4:  [["support", "gunner"], "soldier-support.webp"],
+	5:  [["rpg"], "soldier-rpg.webp"],
+	6:  [["drone_op"], "soldier-drone.webp"],
+	7:  [["mortar_team"], "soldier-mortar.webp"],
+	8:  [["mortar_team"], "soldier-support.webp"],
+	9:  [["medevac", "medic"], "soldier-medevac.webp"],
+	10: [["engineer"], "soldier-engineer.webp"],
+	11: [["engineer"], "soldier-engineer.webp"],
+	12: [["rifleman"], "soldier-support.webp"],
+	13: [["manpads", "rebels/sq_manpads"], "soldier-manpads.webp"],
+	14: [["atgm", "rpg"], "soldier-atgm.webp"],
+	15: [["atgm", "rpg"], "soldier-atgm.webp"],
+	16: [["recon", "marksman"], "soldier-recon.webp"],
+	17: [["recon", "marksman"], "soldier-recon.webp"],
+}
+
+# 对齐正式版 Vehicle.Kind (0..31) 与 defilade-wiki-miniapp/src/data/art.js
+const VEH_KIND_CARDS := {
+	0:  [["tank", "ui:TANK"], "veh-tank.webp"],
+	1:  [["apc", "ui:APC"], "veh-apc.webp"],
+	2:  [["m35_lorry", "supply_lorry"], "veh-truck.webp"],
+	3:  [["grad", "red/grad"], "veh-grad.webp"],
+	4:  [["technical", "ui:TECHNICAL"], "veh-technical.webp"],
+	5:  [["howitzer", "artillery", "blue/artillery"], "veh-artillery.webp"],
+	6:  [["hind"], "veh-hind.webp"],
+	7:  [["leopard"], "veh-leopard.webp"],
+	8:  [["bmp"], "veh-bmp.webp"],
+	9:  [["bradley"], "veh-bradley.webp"],
+	10: [["ammo_truck"], "veh-ammo-truck.webp"],
+	11: [["radar_truck"], "veh-radar.webp"],
+	12: [["t90"], "veh-t90.webp"],
+	13: [["air_defence"], "veh-airdef.webp"],
+	14: [["bridge_tank"], "veh-bridge.webp"],
+	15: [[], "mark-apache.webp"],
+	16: [["blackhawk"], "veh-blackhawk.webp"],
+	17: [["apc", "ui:APC"], "veh-apc.webp"],
+	18: [["tos"], "veh-tos.webp"],
+	19: [["stryker"], "veh-stryker.webp"],
+	20: [["btr"], "veh-btr.webp"],
+	21: [["kozak"], "veh-kozak.webp"],
+	22: [["maxxpro"], "veh-maxxpro.webp"],
+	23: [["jeep"], "veh-jeep.webp"],
+	24: [["excavator"], "veh-excavator.webp"],
+	25: [["ugv"], "veh-ugv.webp"],
+	26: [["scud"], "veh-scud.webp"],
+	27: [["t72", "rebels/t72"], "veh-t72.webp"],
+	28: [["katyusha"], "veh-katyusha.webp"],
+	29: [["t90m", "red/t90m"], "veh-t90m.webp"],
+	30: [["m1a2", "blue/m1a2"], "veh-m1a2.webp"],
+	31: [["ka52"], "veh-ka52.webp"],
+}
+
+
+func _faction_dir_of(u: Node) -> String:
+	var tm := _veh_team_of(u)
+	if tm < 0:
+		var tv: Variant = u.get("team")
+		if typeof(tv) == TYPE_INT or typeof(tv) == TYPE_FLOAT:
+			tm = int(tv)
+	match _team_faction(tm):
+		0: return "blue"
+		1: return "red"
+		2: return "rebels"
+		_: return "red" if _red.has(u) else "blue"
+
+
+func _season_dir() -> String:
+	if _game != null and is_instance_valid(_game):
+		var sc: Variant = _game.get_script()
+		if sc is GDScript:
+			var wv: Variant = (sc as GDScript).get("winter")
+			if wv != null and bool(wv):
+				return "snow"
+			var gv: Variant = (sc as GDScript).get("grass")
+			if gv != null and bool(gv):
+				return "grass"
+	return ""
+
+
+func _soldier_cls_kind_of(u: Node) -> int:
+	var cv: Variant = u.get("cls")
+	if cv is Object and is_instance_valid(cv as Object):
+		var kv: Variant = (cv as Object).get("kind")
+		if typeof(kv) == TYPE_INT or typeof(kv) == TYPE_FLOAT:
+			var ki := int(kv)
+			if ki >= 0 and ki <= 17:
+				return ki
+	var rv: Variant = u.get("record")
+	if rv is Object and is_instance_valid(rv as Object):
+		var rlv: Variant = (rv as Object).get("role")
+		if typeof(rlv) == TYPE_INT or typeof(rlv) == TYPE_FLOAT:
+			var ri := int(rlv)
+			if ri >= 0 and ri <= 17:
+				return ri
+	return -1
+
+
 func _photo_for(u: Node) -> Texture2D:
-	# 原版 Assets/UI/cards/*.png（路径来自运行时 resources.zip 的字符串表）。
-	# 注意：活体单位没有匹配卡面图时必须返回 null，不能错拿上一个选中单位的 _last_photo。
+	# 优先加载原版 Assets/UI/cards/<阵营>/<季节>/<name>.png；缺失项（如阿帕奇、支援兵、特定阵营车型等）
+	# 自动回退至源自 defilade-wiki-miniapp 的 Defilade-spectator/cards/*.webp 素材，杜绝错图与「无图像」。
 	if u == null or not is_instance_valid(u):
 		return _last_photo
+	var fdir := _faction_dir_of(u)
+	var sdir := _season_dir()
 	var cands: Array = []
+	var wiki_fb := ""
 	if _veh.has(u):
-		var red := _red.has(u)
-		var vnm := _veh_name(u)
-		var vraw := _veh_raw(u).to_lower()
-		match _veh_kind_of(u):
-			"digger":		cands = ["digger", "excavator", "engineer"]
-			"tank":			cands = ["t90", "rebels/t72", "leopard", "ui:TANK"] if red else ["leopard", "t90", "ui:TANK"]
-			"ifv":			cands = ["bmp", "bradley", "ui:APC"] if red else ["bradley", "bmp", "ui:APC"]
-			"apc":
-				if vraw.contains("stryker") or vnm.contains("斯特赖克"):
-					cands = ["stryker", "bradley", "btr", "bmp", "ui:APC"]
-				elif vraw.contains("kozak") or vraw.contains("maxxpro"):
-					cands = ["kozak", "maxxpro", "stryker", "bmp", "ui:APC"]
-				else:
-					cands = ["btr", "bmp", "stryker", "ui:APC"] if red else ["stryker", "btr", "bmp", "ui:APC"]
-			"artillery":
-				if vnm.contains("榴弹") or vraw.contains("howitzer"):
-					cands = ["howitzer", "blue/artillery"]
-				elif vnm.contains("冰雹") or vraw.contains("grad"):
-					cands = ["red/grad", "grad"]
-				elif vraw.contains("tos"):
-					cands = ["tos", "red/grad", "t90"]
-				elif vraw.contains("scud"):
-					cands = ["scud", "red/grad"]
-				else:
-					cands = ["red/grad", "blue/artillery"] if red else ["blue/artillery", "howitzer", "red/grad"]
-			"truck":
-				if vnm.contains("弹药") or vraw.contains("ammo"):
-					cands = ["ammo_truck", "supply_lorry", "m35_lorry"]
-				elif vnm.contains("雷达") or vraw.contains("radar"):
-					cands = ["radar_truck", "supply_lorry"]
-				else:
-					cands = ["supply_lorry", "m35_lorry", "ammo_truck"]
-			"technical":	cands = ["technical", "ui:TECHNICAL", "ammo_truck"]
-			"jeep":			cands = ["jeep", "technical", "ui:TECHNICAL"]
-			"ugv":			cands = ["ugv", "bmp", "ui:APC"]
-			"heli":
-				if vraw.contains("blackhawk") or vnm.contains("黑鹰"):
-					cands = ["blackhawk", "hind"]
-				else:
-					cands = ["hind", "blackhawk"]
-			_:				cands = []
-	else:
-		var r := _role_of(u)
-		if r.contains("机枪"):
-			cands = ["machine_gun", "gunner"]
-		elif r.contains("工兵") or r.contains("工程"):
-			cands = ["engineer"]
-		elif r.contains("医"):
-			cands = ["medevac", "medic"]
-		elif r.contains("迫击") or r.contains("支援"):
-			cands = ["mortar_team"]
-		elif r.contains("防空"):
-			cands = ["manpads", "rebels/sq_manpads", "rpg", "gunner"]
-		elif r.contains("反坦克") or r.contains("火箭"):
-			cands = ["atgm", "rpg", "gunner"]
-		elif r.contains("精确") or r.contains("狙"):
-			cands = ["marksman", "recon", "gunner"]
-		elif r.contains("侦察"):
-			cands = ["recon", "marksman", "gunner"]
-		elif r.contains("无人机"):
-			cands = ["drone_op", "recon", "gunner"]
+		var kv: Variant = u.get("kind")
+		if (typeof(kv) == TYPE_INT or typeof(kv) == TYPE_FLOAT) and VEH_KIND_CARDS.has(int(kv)):
+			var spec: Array = VEH_KIND_CARDS[int(kv)]
+			cands = (spec[0] as Array).duplicate()
+			wiki_fb = String(spec[1])
 		else:
-			cands = ["rifleman", "gunner"]
+			var vnm := _veh_name(u)
+			var vraw := _veh_raw(u).to_lower()
+			match _veh_kind_of(u):
+				"digger":
+					cands = ["excavator"]
+					wiki_fb = "veh-excavator.webp"
+				"tank":
+					if vraw.contains("t90m") or vraw.contains("t-90m"):
+						cands = ["t90m", "red/t90m", "t90"]
+						wiki_fb = "veh-t90m.webp"
+					elif vraw.contains("m1a2") or vraw.contains("abrams"):
+						cands = ["m1a2", "blue/m1a2", "leopard"]
+						wiki_fb = "veh-m1a2.webp"
+					elif vraw.contains("t72") or vraw.contains("t-72"):
+						cands = ["t72", "rebels/t72", "t90"]
+						wiki_fb = "veh-t72.webp"
+					elif vraw.contains("bridge"):
+						cands = ["bridge_tank"]
+						wiki_fb = "veh-bridge.webp"
+					elif fdir == "rebels":
+						cands = ["t72", "rebels/t72", "tank", "ui:TANK"]
+						wiki_fb = "veh-t72.webp"
+					elif fdir == "red":
+						cands = ["t90", "t90m", "tank", "ui:TANK"]
+						wiki_fb = "veh-t90.webp"
+					else:
+						cands = ["leopard", "m1a2", "tank", "ui:TANK"]
+						wiki_fb = "veh-leopard.webp"
+				"ifv":
+					if vraw.contains("bmp") or vnm.contains("BMP") or fdir == "red":
+						cands = ["bmp", "bradley", "ui:APC"]
+						wiki_fb = "veh-bmp.webp"
+					else:
+						cands = ["bradley", "bmp", "ui:APC"]
+						wiki_fb = "veh-bradley.webp"
+				"apc":
+					if vraw.contains("airdef") or vraw.contains("air_def") or vraw.contains("sam") or vnm.contains("防空"):
+						cands = ["air_defence"]
+						wiki_fb = "veh-airdef.webp"
+					elif vraw.contains("stryker") or vnm.contains("斯特赖克"):
+						cands = ["stryker", "apc", "ui:APC"]
+						wiki_fb = "veh-stryker.webp"
+					elif vraw.contains("kozak") or vnm.contains("哥萨克"):
+						cands = ["kozak", "apc", "ui:APC"]
+						wiki_fb = "veh-kozak.webp"
+					elif vraw.contains("maxxpro") or vnm.contains("防雷"):
+						cands = ["maxxpro", "apc", "ui:APC"]
+						wiki_fb = "veh-maxxpro.webp"
+					elif vraw.contains("btr") or vnm.contains("BTR"):
+						cands = ["btr", "apc", "ui:APC"]
+						wiki_fb = "veh-btr.webp"
+					else:
+						cands = ["apc", "ui:APC"]
+						wiki_fb = "veh-apc.webp"
+				"artillery":
+					if vraw.contains("tos") or vnm.contains("TOS"):
+						cands = ["tos"]
+						wiki_fb = "veh-tos.webp"
+					elif vraw.contains("scud") or vnm.contains("飞毛腿"):
+						cands = ["scud"]
+						wiki_fb = "veh-scud.webp"
+					elif vraw.contains("katyusha") or vraw.contains("bm13") or vnm.contains("喀秋莎"):
+						cands = ["katyusha"]
+						wiki_fb = "veh-katyusha.webp"
+					elif vnm.contains("冰雹") or vraw.contains("grad"):
+						cands = ["grad", "red/grad"]
+						wiki_fb = "veh-grad.webp"
+					else:
+						cands = ["howitzer", "artillery", "blue/artillery"]
+						wiki_fb = "veh-artillery.webp"
+				"truck":
+					if vnm.contains("弹药") or vraw.contains("ammo"):
+						cands = ["ammo_truck"]
+						wiki_fb = "veh-ammo-truck.webp"
+					elif vnm.contains("雷达") or vraw.contains("radar"):
+						cands = ["radar_truck"]
+						wiki_fb = "veh-radar.webp"
+					else:
+						cands = ["m35_lorry", "supply_lorry"]
+						wiki_fb = "veh-truck.webp"
+				"technical":
+					cands = ["technical", "ui:TECHNICAL"]
+					wiki_fb = "veh-technical.webp"
+				"jeep":
+					cands = ["jeep"]
+					wiki_fb = "veh-jeep.webp"
+				"ugv":
+					cands = ["ugv"]
+					wiki_fb = "veh-ugv.webp"
+				"heli":
+					if vraw.contains("apache") or vraw.contains("ah-64") or vraw.contains("ah64") or vnm.contains("阿帕奇"):
+						cands = []
+						wiki_fb = "mark-apache.webp"
+					elif vraw.contains("ka52") or vraw.contains("ka-52") or vnm.contains("卡-52"):
+						cands = ["ka52"]
+						wiki_fb = "veh-ka52.webp"
+					elif vraw.contains("blackhawk") or vraw.contains("uh-60") or vnm.contains("黑鹰"):
+						cands = ["blackhawk"]
+						wiki_fb = "veh-blackhawk.webp"
+					else:
+						cands = ["hind"]
+						wiki_fb = "veh-hind.webp"
+	else:
+		var sk := _soldier_cls_kind_of(u)
+		if sk >= 0 and SOLDIER_KIND_CARDS.has(sk):
+			var sspec: Array = SOLDIER_KIND_CARDS[sk]
+			cands = (sspec[0] as Array).duplicate()
+			wiki_fb = String(sspec[1])
+		else:
+			var r := _role_of(u)
+			if r.contains("机枪"):
+				cands = ["gunner"]
+				wiki_fb = "soldier-gunner.webp"
+			elif r.contains("工兵") or r.contains("工程") or r.contains("乘员"):
+				cands = ["engineer"]
+				wiki_fb = "soldier-engineer.webp"
+			elif r.contains("后送") or r.contains("救护"):
+				cands = ["medevac", "medic"]
+				wiki_fb = "soldier-medevac.webp"
+			elif r.contains("医"):
+				cands = ["medic", "medevac"]
+				wiki_fb = "soldier-medic.webp"
+			elif r.contains("迫击"):
+				cands = ["mortar_team"]
+				wiki_fb = "soldier-mortar.webp"
+			elif r.contains("支援") or r.contains("搬运"):
+				cands = ["support", "gunner"]
+				wiki_fb = "soldier-support.webp"
+			elif r.contains("防空"):
+				cands = ["manpads", "rebels/sq_manpads"]
+				wiki_fb = "soldier-manpads.webp"
+			elif r.contains("火箭"):
+				cands = ["rpg", "atgm"]
+				wiki_fb = "soldier-rpg.webp"
+			elif r.contains("反坦克"):
+				cands = ["atgm", "rpg"]
+				wiki_fb = "soldier-atgm.webp"
+			elif r.contains("狙") or r.contains("观察") or r.contains("侦察"):
+				cands = ["recon", "marksman"]
+				wiki_fb = "soldier-recon.webp"
+			elif r.contains("精确"):
+				cands = ["marksman", "recon"]
+				wiki_fb = "soldier-marksman.webp"
+			elif r.contains("无人机"):
+				cands = ["drone_op"]
+				wiki_fb = "soldier-drone.webp"
+			else:
+				cands = ["rifleman"]
+				wiki_fb = "soldier-rifleman.webp"
+
+	# 1. 优先尝试原版对应阵营/季节卡面（含根路径兜底）
 	for fn in cands:
-		var tex := _card_tex(String(fn))
+		var tex := _card_tex(String(fn), fdir, sdir)
 		if tex != null:
 			_last_photo = tex
 			return tex
+	# 2. 原版无独立图（如 AH-64 / 支援兵 / 特定机型）或资源缺失时，使用 wiki-miniapp 同源高清素材
+	if wiki_fb != "":
+		var wtex := _card_tex("wiki:" + wiki_fb, fdir, sdir)
+		if wtex != null:
+			_last_photo = wtex
+			return wtex
 	_last_photo = null
 	return null
 
 
-func _card_tex(fn: String) -> Texture2D:
-	if _photo_cache.has(fn):
-		return _photo_cache[fn] as Texture2D
-	var key := "res://Assets/UI/cards/%s.png" % fn
-	if fn.begins_with("ui:"):
-		key = "res://Assets/units UI/%s.png" % fn.substr(3)
+func _card_tex(fn: String, fdir: String = "", sdir: String = "") -> Texture2D:
+	var ckey := "%s|%s|%s" % [fn, fdir, sdir]
+	if _photo_cache.has(ckey):
+		return _photo_cache[ckey] as Texture2D
 	var tex: Texture2D = null
-	if ResourceLoader.exists(key):
-		var r: Variant = load(key)
-		if r is Texture2D:
-			tex = r
-	_photo_cache[fn] = tex
+	if fn.begins_with("wiki:"):
+		var wname := fn.substr(5)
+		var base_dir := OS.get_executable_path().get_base_dir()
+		var abs_path := base_dir.path_join("Defilade-spectator/cards/" + wname)
+		if FileAccess.file_exists(abs_path):
+			var img := Image.load_from_file(abs_path)
+			if img != null and not img.is_empty():
+				tex = ImageTexture.create_from_image(img)
+		if tex == null and ResourceLoader.exists("res://Defilade-spectator/cards/" + wname):
+			var wr: Variant = load("res://Defilade-spectator/cards/" + wname)
+			if wr is Texture2D:
+				tex = wr
+	elif fn.begins_with("ui:"):
+		var ukey := "res://Assets/units UI/%s.png" % fn.substr(3)
+		if ResourceLoader.exists(ukey):
+			var ur: Variant = load(ukey)
+			if ur is Texture2D:
+				tex = ur
+	else:
+		var paths: Array = []
+		if fn.contains("/"):
+			paths.append("res://Assets/UI/cards/%s.png" % fn)
+		else:
+			if fdir != "" and sdir != "":
+				paths.append("res://Assets/UI/cards/%s/%s/%s.png" % [fdir, sdir, fn])
+			if fdir != "":
+				paths.append("res://Assets/UI/cards/%s/%s.png" % [fdir, fn])
+			paths.append("res://Assets/UI/cards/%s.png" % fn)
+		for p_v in paths:
+			var p := String(p_v)
+			if ResourceLoader.exists(p):
+				var r: Variant = load(p)
+				if r is Texture2D:
+					tex = r
+					break
+	_photo_cache[ckey] = tex
 	return tex
+
+
+func _fit_photo_rect(tex: Texture2D, box: Rect2) -> Rect2:
+	if tex == null:
+		return box
+	var tw := float(tex.get_width())
+	var th := float(tex.get_height())
+	if tw <= 0.0 or th <= 0.0 or box.size.x <= 0.0 or box.size.y <= 0.0:
+		return box
+	var scale := minf(box.size.x / tw, box.size.y / th)
+	var rw := tw * scale
+	var rh := th * scale
+	return Rect2(
+		box.position.x + (box.size.x - rw) * 0.5,
+		box.position.y + (box.size.y - rh) * 0.5,
+		rw, rh
+	)
 func _veh_name(v: Node) -> String:
 	var raw := _veh_raw(v)
 	if raw == "":
@@ -7708,7 +7971,8 @@ func _draw_card(c: Control) -> void:
 	else:
 		tex = _last_photo
 	if tex != null:
-		c.draw_texture_rect(tex, pr, false, Color(1.0, 1.0, 1.0, 0.68 if fresh else 0.42))
+		var fit_pr := _fit_photo_rect(tex, pr)
+		c.draw_texture_rect(tex, fit_pr, false, Color(1.0, 1.0, 1.0, 0.72 if fresh else 0.44))
 	else:
 		_dashed_rect(c, pr, Color(1.0, 1.0, 1.0, 0.12), 3.0)
 		_tx(c, f, pr.position + Vector2(pr.size.x * 0.5 - 14.0, pr.size.y * 0.5 + 4.0), "无图像", 10, faint)
