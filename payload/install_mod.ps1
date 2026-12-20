@@ -1,4 +1,4 @@
-﻿# Defilade 正式版 v0.1.250 观战指挥 & 老兵档案 Mod - 根目录一键安装 / 升级 / 卸载脚本
+﻿# Defilade 正式版 v0.1.256 (兼容 v0.1.250+) 观战指挥 & 老兵档案 Mod - 根目录一键安装 / 升级 / 卸载脚本
 # 作者：RyanGevin
 # 方式：备份 Defilade.pck -> Defilade.original.pck，安装后直接点 Steam「开始游戏」即默认挂载 Mod（不改启动项、不改 .pck 内容）
 param(
@@ -154,7 +154,7 @@ function Load-JsonFile([string]$Path) {
 
 try {
     Write-Host '============================================================' -ForegroundColor DarkCyan
-    Write-Host ("  Defilade 正式版 v0.1.250 Mod 一键安装程序  by " + $ModAuthor) -ForegroundColor Cyan
+    Write-Host ("  Defilade 正式版 v0.1.256+ Mod 一键安装程序  by " + $ModAuthor) -ForegroundColor Cyan
     Write-Host '============================================================' -ForegroundColor DarkCyan
 
     $modSrc = Join-Path $PSScriptRoot 'mod_files'
@@ -254,6 +254,14 @@ try {
         $ucp = Join-Path $GameDir $uc
         if (Test-Path -LiteralPath $ucp -PathType Leaf) {
             $keepUserFiles[$uc] = [IO.File]::ReadAllBytes($ucp)
+        }
+    }
+
+    # 清理旧版易过期的全局类/UID 缓存（防止 Steam 升级游戏新增 class_name 后因旧缓存遮蔽 .pck 导致编译报错）
+    foreach ($stale in @('.godot\global_script_class_cache.cfg', '.godot\uid_cache.bin')) {
+        $sp = Join-Path $GameDir $stale
+        if (Test-Path -LiteralPath $sp -PathType Leaf) {
+            Remove-Item -LiteralPath $sp -Force -ErrorAction SilentlyContinue
         }
     }
 

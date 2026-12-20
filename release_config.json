@@ -1,8 +1,8 @@
 {
   "mod_name": "Defilade 正式版观战指挥整合包",
   "author": "RyanGevin",
-  "version": "v4.0.1",
-  "game_version": "v0.1.250",
+  "version": "v4.0.2",
+  "game_version": "v0.1.256",
   "repo": "5khw5dbt79-glitch/defilade-spectator-mod",
   "release_tag": "latest",
   "cdn_branch": "main",
@@ -11,9 +11,9 @@
   "zip_prefix": "Defilade-Spectator-ModPack",
   "source_game_dir": "E:\\SteamLibrary\\steamapps\\common\\Defilade",
   "changelog": [
-    "【热修】修复 veteran_mgr.gd:311 地区王牌池 s_idx 静态类型推断编译报错，恢复独立老兵档案与 3D 军衔星标完整加载，并顺带加固全项目 7 处可疑 := 推断",
-    "【性能大幅优化】彻底消除 command_chain.gd 中 _can_call0/_arity_of/_veh_order 反复全量反射 get_method_list() 导致的 60~160ms 单帧卡顿尖峰（改为脚本级 O(1) 缓存），并修正载具装甲直瞄接口对齐正式版 vehicle.gd（attack(who) / launcher.fire_mission）",
-    "正式版 v0.1.250 根目录一键覆盖安装：自动备份 Defilade.pck -> Defilade.original.pck，装完直接从 Steam 启动即默认挂载 Mod，一键卸载无损还原原版",
-    "完整支持三方阵营（蓝方/红方/叛军）、独立老兵服役档案 & 督战（Alt+J / Alt+K）、优化版独立赛后战报、19 张正式版地图战区称号与 315 个地区王牌呼号及动态对话系统"
+    "【适配正式版 v0.1.256】修复 Steam 升级 v0.1.256（新增 SaveSession / SaveIds 等 13 个存档系统全局类）后因旧版 .godot 类缓存遮蔽新版 .pck 导致的大面积编译报错；已实机核验 0 类移除、0 类移动、全部核心 API 兼容",
+    "【防未来更新崩溃】发布包不再附带易过期的 global_script_class_cache.cfg / uid_cache.bin（仅保留 extension_list.cfg），安装/升级器自动清理旧缓存，后续由 Godot 直读玩家本地最新版 Defilade.original.pck 类缓存",
+    "包含 v4.0.1 全部修复：veteran_mgr.gd 编译修复、command_chain.gd O(1) 方法签名缓存消除 60~160ms 单帧尖峰、装甲直瞄接口对齐 vehicle.gd",
+    "支持蓝/红/叛三方阵营、独立老兵服役档案 & 督战（Alt+J / Alt+K）、MVP 赛后战报自动归档、19 张地图战区称号与 315 个地区王牌呼号及动态对话系统"
   ]
 }

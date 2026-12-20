@@ -1,4 +1,4 @@
-﻿# Defilade 正式版 v0.1.250 Mod - 双版本（完整整合包 + 老兵档案独立版）一键打包与 manifest 生成脚本
+﻿# Defilade 正式版 v0.1.256+ Mod - 双版本（完整整合包 + 老兵档案独立版）一键打包与 manifest 生成脚本
 # 作者：RyanGevin
 param(
     [string]$ConfigPath = "",
@@ -99,8 +99,10 @@ function Build-EditionPackage([hashtable]$Spec) {
     Write-Host '[2/5] 复制对应版本模块文件（不含任何原版 exe/dll/pck）……' -ForegroundColor Cyan
     $excludeNames = @('probe.on', 'dump.on', 'veterans_only.on', '.installed_files.json', 'desktop.ini', 'Thumbs.db')
 
-    # 共享最小启动引导（.godot + addons + project.binary + project.godot）
-    Copy-FilteredTree (Join-Path $specSrc '.godot') (Join-Path $modDest '.godot') $excludeNames
+    # 共享最小启动引导（.godot 仅保留 extension_list.cfg，不打包易过期的 global_script_class_cache.cfg / uid_cache.bin，
+    # 启动时由 Godot 自动直读玩家本地 Defilade.original.pck 内的新版类缓存，彻底免疫后续游戏更新新增 class_name 崩溃）
+    $godotExcludes = $excludeNames + @('global_script_class_cache.cfg', 'uid_cache.bin')
+    Copy-FilteredTree (Join-Path $specSrc '.godot') (Join-Path $modDest '.godot') $godotExcludes
     Copy-FilteredTree (Join-Path $specSrc 'addons') (Join-Path $modDest 'addons') $excludeNames
     foreach ($rf in @('project.binary', 'project.godot')) {
         $rfp = Join-Path $specSrc $rf
